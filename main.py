@@ -8,14 +8,7 @@ TWELVE_API_KEY = os.environ["TWELVE_API_KEY"].strip()
 CHAT_ID = "8896025838"
 
 SYMBOLS = ["XAU/USD", "EUR/JPY", "USD/JPY", "GBP/JPY"]
-if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
-    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    data = urllib.parse.urlencode({
-        "chat_id": CHAT_ID,
-                "text": "✅ Test successful! Your signal bot dey work.\nPairs: XAU/USD, EUR/JPY, USD/JPY, GBP/JPY\nTimeframe: 15 Minutes\nExpiry: 15 Minutes"
-    }).encode()
-    urllib.request.urlopen(url, data=data, timeout=20)
-    print("Test Telegram message sent")
+
 
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
