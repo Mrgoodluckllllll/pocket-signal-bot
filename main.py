@@ -85,6 +85,15 @@ for symbol in SYMBOLS:
                 signal = "🔴 ⬇️ SELL / Down"
 
     if signal:
+                signal_key = f"{symbol} {signal}"
+        try:
+            last_signal = open("last_signal.txt").read().strip()
+        except:
+            last_signal = ""
+        if signal_key == last_signal:
+            print(symbol, "Same signal, skip")
+            continue
+        open("last_signal.txt", "w").write(signal_key)
         send_telegram(
             f"{signal}\n\n"
             f"Pair: {symbol}\n"
