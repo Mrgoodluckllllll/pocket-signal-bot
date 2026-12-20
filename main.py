@@ -85,7 +85,7 @@ for symbol in SYMBOLS:
                 signal = "🔴 ⬇️ SELL / Down"
 
     if signal:
-                signal_key = f"{symbol} {signal}"
+        signal_key = f"{symbol} {signal}"
         try:
             last_signal = open("last_signal.txt").read().strip()
         except:
