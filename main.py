@@ -30,7 +30,7 @@ def get_prices(symbol):
     params = urllib.parse.urlencode({
         "symbol": symbol,
         "interval": "5min",
-        "outputsize": 60,
+        "outputsize": 100,
         "apikey": TWELVE_API_KEY
     })
     url = f"https://api.twelvedata.com/time_series?{params}"
@@ -79,16 +79,17 @@ for symbol in SYMBOLS:
     ema9 = ema(prices, 9)
     ema21 = ema(prices, 21)
     rsi_value = rsi(prices)
-
+    macd = ema(prices, 12) - ema(prices, 26)
+    macd_prev = ema(prices[:-1], 12) - ema(prices[:-1], 26)
     price_text = f"{price:.2f}" if symbol == "XAU/USD" else f"{price:.5f}"
 
     print(f"{symbol} Price={price_text} EMA9={ema9:.5f} EMA21={ema21:.5f} RSI={rsi_value:.1f}")
 
     signal = None
-    if ema9 > ema21 and 55 <= rsi_value <= 70:
-        signal = "🟢 BUY / CALL"
-    elif ema9 < ema21 and 30 <= rsi_value <= 45:
-        signal = "🔴 SELL / PUT"
+    if ema9 > ema21 and 55 <= rsi_value <= 70 and macd > macd_prev:
+                signal = "🟢 ⬆️ BUY / UP"
+    elif ema9 < ema21 and 30 <= rsi_value <= 45 and macd < macd_prev:
+                signal = "🔴 ⬇️ SELL / Down"
 
     if signal:
         send_telegram(
