@@ -4,6 +4,8 @@ on:
   schedule:
         - cron: "*/15 7-21 * * 1-5"
   workflow_dispatch:
+permissions:
+  contents: write
 
 jobs:
   run-bot:
@@ -22,3 +24,10 @@ jobs:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           TWELVE_API_KEY: ${{ secrets.TWELVE_API_KEY }}
         run: python main.py
+      - name: Save memory
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@github.com"
+          git add last_signal.txt || true
+          git diff --cached --quiet || git commit -m "Save last signal"
+          git push
