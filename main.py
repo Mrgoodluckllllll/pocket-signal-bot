@@ -3,8 +3,8 @@ import json
 import urllib.request
 import urllib.parse
 
-BOT_TOKEN = os.environ["BOT_TOKEN"]
-TWELVE_API_KEY = os.environ["TWELVE_API_KEY"]
+BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
+TWELVE_API_KEY = os.environ["TWELVE_API_KEY"].strip()
 CHAT_ID = "8896025838"
 
 SYMBOLS = ["EUR/USD", "GBP/USD", "XAU/USD"]
