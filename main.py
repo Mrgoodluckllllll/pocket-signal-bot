@@ -100,5 +100,6 @@ for symbol in SYMBOLS:
             f"RSI: {rsi_value:.1f}\n\n"
             f"⚠️ No signal is 100% sure. Use small amount first."
         )
+            break
     else:
         print(symbol, "No strong signal now")
