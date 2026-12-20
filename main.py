@@ -79,9 +79,9 @@ for symbol in SYMBOLS:
     print(f"{symbol} Price={price_text} EMA9={ema9:.5f} EMA21={ema21:.5f} RSI={rsi_value:.1f}")
 
     signal = None
-    if ema9 > ema21 and 55 <= rsi_value <= 70 and macd > macd_prev:
+    if ema9 > ema21 and 52 <= rsi_value <= 70 and macd > macd_prev:
                 signal = "🟢 ⬆️ BUY / UP"
-    elif ema9 < ema21 and 30 <= rsi_value <= 45 and macd < macd_prev:
+    elif ema9 < ema21 and 30 <= rsi_value <= 48 and macd < macd_prev:
                 signal = "🔴 ⬇️ SELL / Down"
     elif ema9 > ema21 and 50 <= rsi_value <= 70:
             signal = "👀 WATCH BUY / UP - No enter yet"
