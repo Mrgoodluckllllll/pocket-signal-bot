@@ -96,7 +96,7 @@ for symbol in SYMBOLS:
             f"{signal}\n\n"
             f"Pair: {symbol}\n"
             f"Price: {price_text}\n"
-            f"Expiry: 5 Minutes\n"
+            f"Expiry: 15 Minutes\n"
             f"RSI: {rsi_value:.1f}\n\n"
             f"⚠️ No signal is 100% sure. Use small amount first."
         )
