@@ -2,7 +2,7 @@ name: Pocket Signal Bot
 
 on:
   schedule:
-        - cron: "*/15 * * * 1-5"
+      - cron: "4,19,34,49 * * * 1-5"
   workflow_dispatch:
 permissions:
   contents: write
