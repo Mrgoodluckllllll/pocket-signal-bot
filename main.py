@@ -83,10 +83,7 @@ for symbol in SYMBOLS:
                 signal = "🟢 ⬆️ BUY / UP"
     elif ema9 < ema21 and 30 <= rsi_value <= 48 and macd < macd_prev:
                 signal = "🔴 ⬇️ SELL / Down"
-    elif ema9 > ema21 and 50 <= rsi_value <= 70:
-            signal = "👀 WATCH BUY / UP - No enter yet"
-    elif ema9 < ema21 and 30 <= rsi_value <= 50:
-            signal = "👀 WATCH SELL / Down - No enter yet"
+ 
     if signal:
         signal_key = f"{symbol} {signal}"
         try:
