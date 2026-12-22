@@ -194,6 +194,7 @@ for symbol in SYMBOLS:
     vwap_value = vwap(candles)
     bollinger_mid = sum(prices[-20:]) / 20
     stoch_value = stochastic(candles)
+    momentum = price - prices[-15]
 
     swing_high = max(float(c["high"]) for c in candles[-21:-1])
     swing_low = min(float(c["low"]) for c in candles[-21:-1])
@@ -209,7 +210,7 @@ for symbol in SYMBOLS:
         price > ema50,
         55 <= rsi_value <= 70,
         macd > macd_prev,
-        prices[-1] > prices[-2],
+        momentum > 0,
         adx_value >= 25,
         st_direction == 1,
         trend_1h_up,
@@ -224,7 +225,7 @@ for symbol in SYMBOLS:
         price < ema50,
         30 <= rsi_value <= 45,
         macd < macd_prev,
-        prices[-1] < prices[-2],
+        momentum < 0,
         adx_value >= 25,
         st_direction == -1,
         trend_1h_down,
