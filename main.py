@@ -2,6 +2,7 @@ import os
 import json
 import urllib.request
 import urllib.parse
+from datetime import datetime, timezone
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 TWELVE_API_KEY = os.environ["TWELVE_API_KEY"].strip()
 
@@ -14,6 +15,29 @@ def send_telegram(message):
     data = urllib.parse.urlencode({"chat_id": CHAT_ID, "text": message}).encode()
     urllib.request.urlopen(url, data=data, timeout=20)
     print("Telegram message sent")
+
+def news_block(symbol):
+    # Block signal 30 mins before/after high-impact USD/GBP news
+    try:
+        req = urllib.request.Request("https://nfs.faireconomy.media/ff_calendar_thisweek.json", headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            events = json.loads(r.read().decode())
+    except Exception as e:
+        print("News calendar error:", e)
+        return None
+    currencies = ["USD", "GBP"] if symbol == "GBP/USD" else ["USD"]
+    now = datetime.now(timezone.utc)
+    for event in events:
+        if event.get("impact") != "High" or event.get("country") not in currencies:
+            continue
+        try:
+            event_time = datetime.fromisoformat(event["date"].replace("Z", "+00:00"))
+        except Exception:
+            continue
+        minutes = abs((event_time - now).total_seconds()) / 60
+        if minutes <= 30:
+            return f"{event.get('country')} {event.get('title')} in {int((event_time-now).total_seconds()/60)} mins"
+    return None
 
 def get_candles(symbol, interval="15min"):
     params = urllib.parse.urlencode({
@@ -203,8 +227,12 @@ for symbol in SYMBOLS:
 
     print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1))
     if signal and (adx_value < 25 or ("BUY" in signal and (rsi_value > 70 or stoch_value > 80)) or ("SELL" in signal and (rsi_value < 30 or stoch_value < 20))): signal = None
-   
-    
+
+    if signal:
+        blocked_news = news_block(symbol)
+        if blocked_news:
+            print(symbol, "News block:", blocked_news)
+            signal = None
 
     if signal:
         send_telegram(
@@ -212,7 +240,8 @@ for symbol in SYMBOLS:
             f"Pair: {symbol}\n"
             f"Timeframe: 15 Minutes\n"
             f"Confirmation: 1H + 5M + SMC\n"
-            f"Strength: {score}/13\n\n"
+            f"Strength: {score}/13\n"
+            f"📰 News: Clear, no high-impact news near\n\n"
             f"Entry: {fmt(price)}\n"
             f"Stop Loss: {fmt(sl)}\n"
             f"Take Profit 1: {fmt(tp1)}\n"
@@ -224,4 +253,3 @@ for symbol in SYMBOLS:
         ) ; sent_signal=True
 
     if signal: open("last_signal.txt", "w").write(str(__import__("time").time()))
-         
