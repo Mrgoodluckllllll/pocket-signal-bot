@@ -277,7 +277,8 @@ for symbol in SYMBOLS:
             f"Take Profit 2: {fmt(tp2)}\n\n"
             f"RSI: {rsi_value:.1f}\n"
             f"ADX: {adx_value:.1f}\n"
-            f"Stochastic: {stoch_value:.1f}\n\n"
+            f"Stochastic: {stoch_value:.1f}\n"
+            f"Momentum: {'Positive' if momentum > 0 else 'Negative'}\n\n"
             f"⚠️ No signal is 100% sure. Use proper risk management."
         ) ; sent_signal=True
 
