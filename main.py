@@ -3,105 +3,183 @@ import json
 import urllib.request
 import urllib.parse
 
-BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
-TWELVE_API_KEY = os.environ["TWELVE_API_KEY"].strip()
+BOT_TOKEN = os.environ["BOT_TOKEN"]
+TWELVE_API_KEY = os.environ["TWELVE_API_KEY"]
 CHAT_ID = "8896025838"
 
-SYMBOLS = ["XAU/USD", "EUR/JPY", "USD/JPY", "GBP/JPY"]
-
+SYMBOLS = ["GBP/USD", "XAU/USD"]
 
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-    data = urllib.parse.urlencode({
-        "chat_id": CHAT_ID,
-        "text": message
-    }).encode()
+    data = urllib.parse.urlencode({"chat_id": CHAT_ID, "text": message}).encode()
     urllib.request.urlopen(url, data=data, timeout=20)
     print("Telegram message sent")
 
-def get_prices(symbol):
+def get_candles(symbol, interval="15min"):
     params = urllib.parse.urlencode({
         "symbol": symbol,
-        "interval": "15min",
-        "outputsize": 100,
+        "interval": interval,
+        "outputsize": 200,
         "apikey": TWELVE_API_KEY
     })
     url = f"https://api.twelvedata.com/time_series?{params}"
-    with urllib.request.urlopen(url, timeout=20) as response:
-        data = json.loads(response.read().decode())
-
+    with urllib.request.urlopen(url, timeout=20) as r:
+        data = json.loads(r.read().decode())
     if "values" not in data:
-        print(symbol, "TwelveData error:", data)
+        print(symbol, interval, "Error:", data)
         return []
-
-    candles = list(reversed(data["values"]))
-    return [float(c["close"]) for c in candles]
+    return list(reversed(data["values"]))
 
 def ema(prices, period):
     k = 2 / (period + 1)
-    value = prices[0]
-    for price in prices[1:]:
-        value = price * k + value * (1 - k)
-    return value
+    v = prices[0]
+    for p in prices[1:]:
+        v = p * k + v * (1 - k)
+    return v
 
 def rsi(prices, period=14):
-    gains = []
-    losses = []
-    for i in range(1, len(prices)):
-        change = prices[i] - prices[i - 1]
-        gains.append(max(change, 0))
-        losses.append(max(-change, 0))
-
+    gains = [max(prices[i]-prices[i-1], 0) for i in range(1, len(prices))]
+    losses = [max(prices[i-1]-prices[i], 0) for i in range(1, len(prices))]
     avg_gain = sum(gains[-period:]) / period
     avg_loss = sum(losses[-period:]) / period
-
     if avg_loss == 0:
         return 100
+    return 100 - (100 / (1 + avg_gain / avg_loss))
 
-    rs = avg_gain / avg_loss
-    return 100 - (100 / (1 + rs))
+def atr_list(candles, period=10):
+    ranges = []
+    for i in range(1, len(candles)):
+        high = float(candles[i]["high"])
+        low = float(candles[i]["low"])
+        prev_close = float(candles[i-1]["close"])
+        ranges.append(max(high-low, abs(high-prev_close), abs(low-prev_close)))
+    result = []
+    for i in range(len(ranges)):
+        start = max(0, i-period+1)
+        result.append(sum(ranges[start:i+1]) / (i-start+1))
+    return result
+
+def supertrend_direction(candles, period=10, multiplier=3):
+    atrs = atr_list(candles, period)
+    direction = 1
+    final_upper = None
+    final_lower = None
+    for i in range(1, len(candles)):
+        high = float(candles[i]["high"])
+        low = float(candles[i]["low"])
+        close = float(candles[i]["close"])
+        mid = (high + low) / 2
+        basic_upper = mid + multiplier * atrs[i-1]
+        basic_lower = mid - multiplier * atrs[i-1]
+        prev_close = float(candles[i-1]["close"])
+        if final_upper is None:
+            final_upper, final_lower = basic_upper, basic_lower
+        else:
+            final_upper = basic_upper if basic_upper < final_upper or prev_close > final_upper else final_upper
+            final_lower = basic_lower if basic_lower > final_lower or prev_close < final_lower else final_lower
+        if close > final_upper:
+            direction = 1
+        elif close < final_lower:
+            direction = -1
+    return direction
+
+def adx(candles, period=14):
+    plus_dm, minus_dm, trs = [], [], []
+    for i in range(1, len(candles)):
+        high, low = float(candles[i]["high"]), float(candles[i]["low"])
+        prev_high, prev_low = float(candles[i-1]["high"]), float(candles[i-1]["low"])
+        prev_close = float(candles[i-1]["close"])
+        up, down = high - prev_high, prev_low - low
+        plus_dm.append(up if up > down and up > 0 else 0)
+        minus_dm.append(down if down > up and down > 0 else 0)
+        trs.append(max(high-low, abs(high-prev_close), abs(low-prev_close)))
+    tr_sum = sum(trs[-period:])
+    if tr_sum == 0:
+        return 0
+    plus_di = 100 * sum(plus_dm[-period:]) / tr_sum
+    minus_di = 100 * sum(minus_dm[-period:]) / tr_sum
+    if plus_di + minus_di == 0:
+        return 0
+    return 100 * abs(plus_di - minus_di) / (plus_di + minus_di)
 
 for symbol in SYMBOLS:
-    prices = get_prices(symbol)
-
-    if len(prices) < 30:
-        print(symbol, "Not enough price data")
+    candles = get_candles(symbol, "15min")
+    candles_1h = get_candles(symbol, "1h")
+    candles_5m = get_candles(symbol, "5min")
+    if len(candles) < 100 or len(candles_1h) < 60 or len(candles_5m) < 60:
         continue
 
+    prices = [float(c["close"]) for c in candles]
+    prices_1h = [float(c["close"]) for c in candles_1h]
+    prices_5m = [float(c["close"]) for c in candles_5m]
     price = prices[-1]
-    ema9 = ema(prices, 9)
-    ema21 = ema(prices, 21)
-    rsi_value = rsi(prices)
-    macd = ema(prices, 12) - ema(prices, 26)
-    macd_prev = ema(prices[:-1], 12) - ema(prices[:-1], 26)
-    price_text = f"{price:.2f}" if symbol == "XAU/USD" else f"{price:.5f}"
 
-    print(f"{symbol} Price={price_text} EMA9={ema9:.5f} EMA21={ema21:.5f} RSI={rsi_value:.1f}")
+    ema9, ema21, ema50 = ema(prices,9), ema(prices,21), ema(prices,50)
+    trend_1h_up = prices_1h[-1] > ema(prices_1h, 50)
+    trend_1h_down = prices_1h[-1] < ema(prices_1h, 50)
+    trend_5m_up = prices_5m[-1] > ema(prices_5m, 21) and ema(prices_5m,9) > ema(prices_5m,21)
+    trend_5m_down = prices_5m[-1] < ema(prices_5m, 21) and ema(prices_5m,9) < ema(prices_5m,21)
+
+    rsi_value = rsi(prices)
+    macd = ema(prices,12) - ema(prices,26)
+    macd_prev = ema(prices[:-1],12) - ema(prices[:-1],26)
+    atr_value = atr_list(candles, 14)[-1]
+    adx_value = adx(candles)
+    st_direction = supertrend_direction(candles)
+
+    buy_score = sum([
+        ema9 > ema21,
+        price > ema50,
+        55 <= rsi_value <= 70,
+        macd > macd_prev,
+        prices[-1] > prices[-2],
+        adx_value >= 25,
+        st_direction == 1,
+        trend_1h_up,
+        trend_5m_up
+    ])
+    sell_score = sum([
+        ema9 < ema21,
+        price < ema50,
+        30 <= rsi_value <= 45,
+        macd < macd_prev,
+        prices[-1] < prices[-2],
+        adx_value >= 25,
+        st_direction == -1,
+        trend_1h_down,
+        trend_5m_down
+    ])
+
+    decimals = 2 if symbol == "XAU/USD" else 5
+    fmt = lambda x: f"{x:.{decimals}f}"
 
     signal = None
-    if ema9 > ema21 and 52 <= rsi_value <= 70 and macd > macd_prev:
-                signal = "🟢 ⬆️ BUY / UP"
-    elif ema9 < ema21 and 30 <= rsi_value <= 48 and macd < macd_prev:
-                signal = "🔴 ⬇️ SELL / Down"
- 
+    score = 0
+    if buy_score >= 8:
+        signal, score = "🟢 BUY", buy_score
+        sl = price - (atr_value * 1.5)
+        tp1 = price + (atr_value * 1.5)
+        tp2 = price + (atr_value * 3)
+    elif sell_score >= 8:
+        signal, score = "🔴 SELL", sell_score
+        sl = price + (atr_value * 1.5)
+        tp1 = price - (atr_value * 1.5)
+        tp2 = price - (atr_value * 3)
+
+    print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1))
+
     if signal:
-        signal_key = f"{symbol} {signal}"
-        try:
-            last_signal = open("last_signal.txt").read().strip()
-        except:
-            last_signal = ""
-        if signal_key == last_signal:
-            print(symbol, "Same signal, skip")
-            continue
-        open("last_signal.txt", "w").write(signal_key)
         send_telegram(
-            f"{signal}\n\n"
+            f"{signal} - FOREX SIGNAL\n\n"
             f"Pair: {symbol}\n"
-            f"Price: {price_text}\n"
-            f"Expiry: 15 Minutes\n"
-            f"RSI: {rsi_value:.1f}\n\n"
-            f"⚠️ No signal is 100% sure. Use small amount first."
+            f"Timeframe: 15 Minutes\n"
+            f"Confirmation: 1H + 5M\n"
+            f"Strength: {score}/9\n\n"
+            f"Entry: {fmt(price)}\n"
+            f"Stop Loss: {fmt(sl)}\n"
+            f"Take Profit 1: {fmt(tp1)}\n"
+            f"Take Profit 2: {fmt(tp2)}\n\n"
+            f"RSI: {rsi_value:.1f}\n"
+            f"ADX: {adx_value:.1f}\n\n"
+            f"⚠️ No signal is 100% sure. Use proper risk management."
         )
-        break
-    else:
-        print(symbol, "No strong signal now")
