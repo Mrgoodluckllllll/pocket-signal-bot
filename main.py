@@ -5,7 +5,10 @@ import urllib.parse
 from datetime import datetime, timezone
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 TWELVE_API_KEY = os.environ["TWELVE_API_KEY"].strip()
-
+TICKERALL_API_KEY = os.environ["TICKERALL_API_KEY"].strip()
+MT5_LOGIN = int(os.environ["MT5_LOGIN"])
+MT5_PASSWORD = os.environ["MT5_PASSWORD"].strip()
+MT5_SERVER = os.environ["MT5_SERVER"].strip()
 CHAT_ID = "8896025838"
 
 SYMBOLS = ["GBP/USD", "XAU/USD"]
@@ -15,6 +18,20 @@ def send_telegram(message):
     data = urllib.parse.urlencode({"chat_id": CHAT_ID, "text": message}).encode()
     urllib.request.urlopen(url, data=data, timeout=20)
     print("Telegram message sent")
+def place_trade(symbol, signal, sl, tp):
+    import uuid
+    headers = {"Authorization": f"Bearer {TICKERALL_API_KEY}", "Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())}
+    def post(url, payload):
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode())
+    session = post("https://api.tickerall.com/v1/sessions", {"broker": "mt5", "server": MT5_SERVER, "account": MT5_LOGIN, "password": MT5_PASSWORD})
+    print("TickerAll session:", session)
+    if session.get("isDemo") is False:
+        raise Exception("No be demo account, trade blocked")
+    order = post(f"https://api.tickerall.com/v1/accounts/{session['accountId']}/orders", {"type": "market", "symbol": symbol.replace("/", ""), "side": "BUY" if "BUY" in signal else "SELL", "volume": 0.01, "stopLoss": round(sl, 5), "takeProfit": round(tp, 5), "comment": "PocketSignalBot"})
+    print("Trade result:", order)
+    return order
 
 def news_block(symbol):
     # Block signal 30 mins before/after high-impact USD/GBP news
@@ -235,6 +252,7 @@ for symbol in SYMBOLS:
             signal = None
 
     if signal:
+        trade = place_trade(symbol, signal, sl, tp1)
         send_telegram(
             f"{signal} - FOREX SIGNAL\n\n"
             f"Pair: {symbol}\n"
