@@ -24,7 +24,7 @@ def news_block(symbol):
             events = json.loads(r.read().decode())
     except Exception as e:
         print("News calendar error:", e)
-        return None
+        return "News calendar no load"
     currencies = ["USD", "GBP"] if symbol == "GBP/USD" else ["USD"]
     now = datetime.now(timezone.utc)
     for event in events:
@@ -190,7 +190,7 @@ for symbol in SYMBOLS:
         trend_5m_up,
         price > vwap_value,
         price > bollinger_mid,
-        55 <= stoch_value <= 85,
+        55 <= stoch_value <= 80,
         smc_up
     ])
     sell_score = sum([
@@ -205,7 +205,7 @@ for symbol in SYMBOLS:
         trend_5m_down,
         price < vwap_value,
         price < bollinger_mid,
-        15 <= stoch_value <= 45,
+        20 <= stoch_value <= 45,
         smc_down
     ])
 
