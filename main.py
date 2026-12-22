@@ -102,6 +102,20 @@ def adx(candles, period=14):
         return 0
     return 100 * abs(plus_di - minus_di) / (plus_di + minus_di)
 
+def vwap(candles, period=50):
+    total = 0
+    for c in candles[-period:]:
+        total += (float(c["high"]) + float(c["low"]) + float(c["close"])) / 3
+    return total / period
+
+def stochastic(candles, period=14):
+    highs = [float(c["high"]) for c in candles[-period:]]
+    lows = [float(c["low"]) for c in candles[-period:]]
+    close = float(candles[-1]["close"])
+    if max(highs) == min(lows):
+        return 50
+    return 100 * (close - min(lows)) / (max(highs) - min(lows))
+
 for symbol in SYMBOLS:
     candles = get_candles(symbol, "15min")
     candles_1h = get_candles(symbol, "1h")
@@ -127,6 +141,19 @@ for symbol in SYMBOLS:
     adx_value = adx(candles)
     st_direction = supertrend_direction(candles)
 
+    vwap_value = vwap(candles)
+    bollinger_mid = sum(prices[-20:]) / 20
+    stoch_value = stochastic(candles)
+
+    swing_high = max(float(c["high"]) for c in candles[-21:-1])
+    swing_low = min(float(c["low"]) for c in candles[-21:-1])
+    bos_up = price > swing_high
+    bos_down = price < swing_low
+    fvg_up = float(candles[-1]["low"]) > float(candles[-3]["high"])
+    fvg_down = float(candles[-1]["high"]) < float(candles[-3]["low"])
+    smc_up = bos_up or fvg_up
+    smc_down = bos_down or fvg_down
+
     buy_score = sum([
         ema9 > ema21,
         price > ema50,
@@ -136,7 +163,11 @@ for symbol in SYMBOLS:
         adx_value >= 25,
         st_direction == 1,
         trend_1h_up,
-        trend_5m_up
+        trend_5m_up,
+        price > vwap_value,
+        price > bollinger_mid,
+        55 <= stoch_value <= 85,
+        smc_up
     ])
     sell_score = sum([
         ema9 < ema21,
@@ -147,7 +178,11 @@ for symbol in SYMBOLS:
         adx_value >= 25,
         st_direction == -1,
         trend_1h_down,
-        trend_5m_down
+        trend_5m_down,
+        price < vwap_value,
+        price < bollinger_mid,
+        15 <= stoch_value <= 45,
+        smc_down
     ])
 
     decimals = 2 if symbol == "XAU/USD" else 5
@@ -155,12 +190,12 @@ for symbol in SYMBOLS:
 
     signal = None
     score = 0
-    if buy_score >= 8:
+    if buy_score >= 9:
         signal, score = "🟢 BUY", buy_score
         sl = price - (atr_value * 1.5)
         tp1 = price + (atr_value * 1.5)
         tp2 = price + (atr_value * 3)
-    elif sell_score >= 8:
+    elif sell_score >= 9:
         signal, score = "🔴 SELL", sell_score
         sl = price + (atr_value * 1.5)
         tp1 = price - (atr_value * 1.5)
@@ -173,13 +208,14 @@ for symbol in SYMBOLS:
             f"{signal} - FOREX SIGNAL\n\n"
             f"Pair: {symbol}\n"
             f"Timeframe: 15 Minutes\n"
-            f"Confirmation: 1H + 5M\n"
-            f"Strength: {score}/9\n\n"
+            f"Confirmation: 1H + 5M + SMC\n"
+            f"Strength: {score}/13\n\n"
             f"Entry: {fmt(price)}\n"
             f"Stop Loss: {fmt(sl)}\n"
             f"Take Profit 1: {fmt(tp1)}\n"
             f"Take Profit 2: {fmt(tp2)}\n\n"
             f"RSI: {rsi_value:.1f}\n"
-            f"ADX: {adx_value:.1f}\n\n"
+            f"ADX: {adx_value:.1f}\n"
+            f"Stochastic: {stoch_value:.1f}\n\n"
             f"⚠️ No signal is 100% sure. Use proper risk management."
         )
