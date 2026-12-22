@@ -192,13 +192,13 @@ for symbol in SYMBOLS:
     score = 0
     if buy_score >= 9:
         signal, score = "🟢 BUY", buy_score
-        sl = price - (atr_value * 1.5)
-        tp1 = price + (atr_value * 1.5)
+        sl = price - (atr_value * 1.2)
+        tp1 = price + (atr_value * 1.8)
         tp2 = price + (atr_value * 3)
     elif sell_score >= 9:
         signal, score = "🔴 SELL", sell_score
-        sl = price + (atr_value * 1.5)
-        tp1 = price - (atr_value * 1.5)
+        sl = price + (atr_value * 1.2)
+        tp1 = price - (atr_value * 1.8)
         tp2 = price - (atr_value * 3)
 
     print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1))
