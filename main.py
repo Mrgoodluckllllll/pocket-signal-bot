@@ -252,7 +252,7 @@ for symbol in SYMBOLS:
         tp2 = price - (atr_value * 3)
 
     print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1))
-    if signal and (adx_value < 25 or ("BUY" in signal and (rsi_value > 70 or stoch_value > 80)) or ("SELL" in signal and (rsi_value < 30 or stoch_value < 20))): 
+    if signal and (adx_value < 25 or ("BUY" in signal and (rsi_value > 70 or stoch_value > 85)) or ("SELL" in signal and (rsi_value < 30 or stoch_value < 15))): 
         print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "Stoch:", round(stoch_value,1))
         signal = None
     if signal:
