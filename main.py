@@ -219,8 +219,8 @@ for symbol in SYMBOLS:
             f"Stochastic: {stoch_value:.1f}\n\n"
             f"⚠️ No signal is 100% sure. Use proper risk management."
         )
-        return True
-    return False
+            return True
+        return False
 
 if __name__ == "__main__":
     import time
