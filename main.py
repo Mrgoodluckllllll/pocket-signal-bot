@@ -218,28 +218,7 @@ for symbol in SYMBOLS:
             f"ADX: {adx_value:.1f}\n"
             f"Stochastic: {stoch_value:.1f}\n\n"
             f"⚠️ No signal is 100% sure. Use proper risk management."
-        ) ; return True
+        ) ; sent_signal=True
 
-    
-
+    if signal: open("last_signal.txt", "w").write(str(__import__("time").time()))
          
-if __name__ == "__main__":
-    import time
-    lock_file = "last_signal.txt"
-    now = time.time()
-    try:
-        last = float(open(lock_file).read().strip() or 0)
-    except:
-        last = 0
-    if now - last < 4 * 3600:
-        print("Locked: signal sent less than 4 hours ago")
-    else:
-        symbols = globals().get("SYMBOLS", globals().get("PAIRS", ["XAU/USD", "EUR/USD", "GBP/USD", "USD/JPY"]))
-        for symbol in symbols:
-            try:
-                if check_symbol(symbol):
-                    open(lock_file, "w").write(str(now))
-                    break
-            except Exception as e:
-                print(symbol, "error:", e)
-    
