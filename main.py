@@ -8,7 +8,7 @@ TWELVE_API_KEY = os.environ["TWELVE_API_KEY"].strip()
 CHAT_ID = "8896025838"
 
 SYMBOLS = ["GBP/USD", "XAU/USD"]
-import time; os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<7200 and exit(print("Cooldown active"))
+import time; os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<3600 and exit(print("Cooldown active"))
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     data = urllib.parse.urlencode({"chat_id": CHAT_ID, "text": message}).encode()
