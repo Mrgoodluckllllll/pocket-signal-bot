@@ -29,6 +29,15 @@ def place_trade(symbol, signal, sl, tp):
     print("TickerAll session:", session)
     if session.get("isDemo") is False:
         raise Exception("No be demo account, trade blocked")
+    req = urllib.request.Request(f"https://api.tickerall.com/v1/accounts/{session['accountId']}/positions", headers=headers)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        positions = json.loads(r.read().decode())
+    if isinstance(positions, dict):
+        positions = positions.get("positions", [])
+    base = symbol.replace("/", "")
+    if any(str(p.get("symbol", "")).replace("/", "").startswith(base) for p in positions):
+        print(f"Skip {symbol}: trade already open")
+        return {"skipped": "already_open", "symbol": symbol}
     order = post(f"https://api.tickerall.com/v1/accounts/{session['accountId']}/orders", {"type": "market", "symbol": symbol.replace("/", ""), "side": "BUY" if "BUY" in signal else "SELL", "volume": 0.01, "stopLoss": round(sl, 5), "takeProfit": round(tp, 5), "comment": "PocketSignalBot"})
     print("Trade result:", order)
     return order
