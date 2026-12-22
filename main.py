@@ -218,10 +218,11 @@ for symbol in SYMBOLS:
             f"ADX: {adx_value:.1f}\n"
             f"Stochastic: {stoch_value:.1f}\n\n"
             f"⚠️ No signal is 100% sure. Use proper risk management."
-        )
-            return True
-        return False
+        ) ; return True
 
+    
+
+         
 if __name__ == "__main__":
     import time
     lock_file = "last_signal.txt"
