@@ -15,7 +15,7 @@ CHAT_ID = "8896025838"
 MODE = os.environ.get("MODE", "trade").strip().lower()
 SYMBOLS = ["GBP/USD", "XAU/USD"]
 import time
-if MODE != "report" and os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<7200:
+if MODE != "report" and os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<1800:
     exit(print("Cooldown active"))
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
@@ -74,7 +74,7 @@ def daily_report():
     if isinstance(positions, dict):
         positions = positions.get("positions", [])
     send_telegram(f"📊 DAILY REPORT - {lagos_today}\n\nClosed trades: {len(today_trades)}\nWins: {wins}\nLosses: {losses}\nTotal profit: {total:+.2f} USD\nStill open: {len(positions)}")
-def place_trade(symbol, signal, sl, tp):
+def place_trade(symbol, signal, sl, tp, score):
     import uuid
     headers, account_id = tickerall_session()
     headers["Idempotency-Key"] = str(uuid.uuid4())
@@ -89,6 +89,9 @@ def place_trade(symbol, signal, sl, tp):
     if any(str(p.get("symbol", "")).replace("/", "").startswith(base) for p in positions):
         print(f"Skip {symbol}: trade already open")
         return {"skipped": "already_open", "symbol": symbol}
+    if positions and score < 9:
+        print(f"Skip {symbol}: another trade open and score {score}/10 below 9")
+        return {"skipped": "another_trade_open", "symbol": symbol}
     order = post(f"https://api.tickerall.com/v1/accounts/{account_id}/orders", {"type": "market", "symbol": symbol.replace("/", ""), "side": "BUY" if "BUY" in signal else "SELL", "volume": 0.01, "stopLoss": round(sl, 5), "takeProfit": round(tp, 5), "comment": "PocketSignalBot"})
     print("Trade result:", order)
     return order
@@ -246,14 +249,27 @@ for symbol in SYMBOLS:
     if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 70) or ("SELL" in signal and rsi_value < 30)):
         print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1))
         signal = None
+    if signal and abs(price - ema21) > atr_value * 0.6:
+        print(symbol, "Entry block: price don run far from EMA21, no chase")
+        signal = None
+    if signal and "BUY" in signal and price < swing_high < tp1:
+        print(symbol, "Entry block: swing high resistance dey before TP1", fmt(swing_high))
+        signal = None
+    if signal and "SELL" in signal and tp1 < swing_low < price:
+        print(symbol, "Entry block: swing low support dey before TP1", fmt(swing_low))
+        signal = None
     if signal:
         blocked_news = news_block(symbol)
         if blocked_news:
             print(symbol, "News block:", blocked_news)
             signal = None
     if signal:
-        trade = place_trade(symbol, signal, sl, tp1)
-        send_telegram(f"{signal} - FOREX SIGNAL\n\nPair: {symbol}\nTimeframe: 15 Minutes\nConfirmation: 1H + 5M + SMC\nStrength: {score}/10\n📰 News: Clear, no high-impact news near\n\nEntry: {fmt(price)}\nStop Loss: {fmt(sl)}\nTake Profit 1: {fmt(tp1)}\nTake Profit 2: {fmt(tp2)}\n\nRSI: {rsi_value:.1f}\nADX: {adx_value:.1f}\n\n⚠️ No signal is 100% sure. Use proper risk management.")
+        trade = place_trade(symbol, signal, sl, tp1, score)
+        if isinstance(trade, dict) and trade.get("skipped"):
+            print(symbol, "Trade skipped:", trade.get("skipped"))
+            signal = None
+        else:
+            send_telegram(f"{signal} - FOREX SIGNAL\n\nPair: {symbol}\nTimeframe: 15 Minutes\nConfirmation: 1H + 5M + SMC\nStrength: {score}/10\n📰 News: Clear, no high-impact news near\n\nEntry: {fmt(price)}\nStop Loss: {fmt(sl)}\nTake Profit 1: {fmt(tp1)}\nTake Profit 2: {fmt(tp2)}\n\nRSI: {rsi_value:.1f}\nADX: {adx_value:.1f}\n\n⚠️ No signal is 100% sure. Use proper risk management.")
     if signal:
         open("last_signal.txt", "w").write(str(time.time()))
         break
