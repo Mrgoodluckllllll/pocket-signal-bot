@@ -1,8 +1,10 @@
 import os
 import json
+import sys
+import traceback
 import urllib.request
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 BOT_TOKEN = os.environ["BOT_TOKEN"].strip()
 TWELVE_API_KEY = os.environ["TWELVE_API_KEY"].strip()
 TICKERALL_API_KEY = os.environ["TICKERALL_API_KEY"].strip()
@@ -10,40 +12,102 @@ MT5_LOGIN = int(os.environ["MT5_LOGIN"])
 MT5_PASSWORD = os.environ["MT5_PASSWORD"].strip()
 MT5_SERVER = os.environ["MT5_SERVER"].strip()
 CHAT_ID = "8896025838"
+MODE = os.environ.get("MODE", "trade").strip().lower()
 
 SYMBOLS = ["GBP/USD", "XAU/USD"]
-import time; os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<3600 and exit(print("Cooldown active"))
+import time
+if MODE != "report" and os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<3600:
+    exit(print("Cooldown active"))
+
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     data = urllib.parse.urlencode({"chat_id": CHAT_ID, "text": message}).encode()
     urllib.request.urlopen(url, data=data, timeout=20)
     print("Telegram message sent")
+
+def error_alert(exc_type, exc, tb):
+    try:
+        send_telegram(f"⚠️ BOT ERROR\n\nMode: {MODE}\n{exc_type.__name__}: {exc}")
+    except Exception:
+        pass
+    traceback.print_exception(exc_type, exc, tb)
+sys.excepthook = error_alert
+
+def tickerall_session():
+    headers = {"Authorization": f"Bearer {TICKERALL_API_KEY}", "Content-Type": "application/json"}
+    req = urllib.request.Request("https://api.tickerall.com/v1/sessions", data=json.dumps({"broker": "mt5", "server": MT5_SERVER, "account": MT5_LOGIN, "password": MT5_PASSWORD}).encode(), headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=60) as r:
+        session = json.loads(r.read().decode())
+    print("TickerAll session:", session)
+    if session.get("isDemo") is False:
+        raise Exception("No be demo account, blocked")
+    return headers, session["accountId"]
+
+def tickerall_get(headers, account_id, path):
+    req = urllib.request.Request(f"https://api.tickerall.com/v1/accounts/{account_id}/{path}", headers=headers)
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read().decode())
+
+def daily_report():
+    headers, account_id = tickerall_session()
+    history = tickerall_get(headers, account_id, "history")
+    print("History raw:", history)
+    if isinstance(history, dict):
+        trades = history.get("history") or history.get("trades") or history.get("data") or history.get("items") or []
+    else:
+        trades = history
+    lagos_today = (datetime.now(timezone.utc) + timedelta(hours=1)).date().isoformat()
+    utc_today = datetime.now(timezone.utc).date().isoformat()
+    today_trades = []
+    for t in trades:
+        if not isinstance(t, dict):
+            continue
+        raw_time = t.get("closeTime") or t.get("closedAt") or t.get("close_time") or t.get("brokerCloseTime") or t.get("time") or ""
+        date_text = str(raw_time)[:10]
+        if isinstance(raw_time, (int, float)):
+            ts = raw_time / 1000 if raw_time > 10000000000 else raw_time
+            date_text = (datetime.fromtimestamp(ts, timezone.utc) + timedelta(hours=1)).date().isoformat()
+        if date_text in (lagos_today, utc_today):
+            today_trades.append(t)
+    profits = []
+    for t in today_trades:
+        p = t.get("profit", t.get("netProfit", t.get("pnl", 0))) or 0
+        profits.append(float(p) + float(t.get("swap", 0) or 0) + float(t.get("commission", 0) or 0))
+    wins = sum(1 for p in profits if p > 0)
+    losses = sum(1 for p in profits if p < 0)
+    total = sum(profits)
+    positions = tickerall_get(headers, account_id, "positions")
+    if isinstance(positions, dict):
+        positions = positions.get("positions", [])
+    send_telegram(
+        f"📊 DAILY REPORT - {lagos_today}\n\n"
+        f"Closed trades: {len(today_trades)}\n"
+        f"Wins: {wins}\n"
+        f"Losses: {losses}\n"
+        f"Total profit: {total:+.2f} USD\n"
+        f"Still open: {len(positions)}"
+    )
+
 def place_trade(symbol, signal, sl, tp):
     import uuid
-    headers = {"Authorization": f"Bearer {TICKERALL_API_KEY}", "Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())}
+    headers, account_id = tickerall_session()
+    headers["Idempotency-Key"] = str(uuid.uuid4())
     def post(url, payload):
         req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read().decode())
-    session = post("https://api.tickerall.com/v1/sessions", {"broker": "mt5", "server": MT5_SERVER, "account": MT5_LOGIN, "password": MT5_PASSWORD})
-    print("TickerAll session:", session)
-    if session.get("isDemo") is False:
-        raise Exception("No be demo account, trade blocked")
-    req = urllib.request.Request(f"https://api.tickerall.com/v1/accounts/{session['accountId']}/positions", headers=headers)
-    with urllib.request.urlopen(req, timeout=60) as r:
-        positions = json.loads(r.read().decode())
+    positions = tickerall_get(headers, account_id, "positions")
     if isinstance(positions, dict):
         positions = positions.get("positions", [])
     base = symbol.replace("/", "")
     if any(str(p.get("symbol", "")).replace("/", "").startswith(base) for p in positions):
         print(f"Skip {symbol}: trade already open")
         return {"skipped": "already_open", "symbol": symbol}
-    order = post(f"https://api.tickerall.com/v1/accounts/{session['accountId']}/orders", {"type": "market", "symbol": symbol.replace("/", ""), "side": "BUY" if "BUY" in signal else "SELL", "volume": 0.01, "stopLoss": round(sl, 5), "takeProfit": round(tp, 5), "comment": "PocketSignalBot"})
+    order = post(f"https://api.tickerall.com/v1/accounts/{account_id}/orders", {"type": "market", "symbol": symbol.replace("/", ""), "side": "BUY" if "BUY" in signal else "SELL", "volume": 0.01, "stopLoss": round(sl, 5), "takeProfit": round(tp, 5), "comment": "PocketSignalBot"})
     print("Trade result:", order)
     return order
 
 def news_block(symbol):
-    # Block signal 30 mins before/after high-impact USD/GBP news
     try:
         req = urllib.request.Request("https://nfs.faireconomy.media/ff_calendar_thisweek.json", headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req, timeout=20) as r:
@@ -66,18 +130,12 @@ def news_block(symbol):
     return None
 
 def get_candles(symbol, interval="15min"):
-    params = urllib.parse.urlencode({
-        "symbol": symbol,
-        "interval": interval,
-        "outputsize": 200,
-        "apikey": TWELVE_API_KEY
-    })
+    params = urllib.parse.urlencode({"symbol": symbol, "interval": interval, "outputsize": 200, "apikey": TWELVE_API_KEY})
     url = f"https://api.twelvedata.com/time_series?{params}"
     with urllib.request.urlopen(url, timeout=20) as r:
         data = json.loads(r.read().decode())
     if "values" not in data:
-        print(symbol, interval, "Error:", data)
-        return []
+        raise Exception(f"TwelveData error {symbol} {interval}: {data}")
     return list(reversed(data["values"]))
 
 def ema(prices, period):
@@ -166,36 +224,35 @@ def stochastic(candles, period=14):
         return 50
     return 100 * (close - min(lows)) / (max(highs) - min(lows))
 
+if MODE == "report":
+    daily_report()
+    exit()
+
 for symbol in SYMBOLS:
     candles = get_candles(symbol, "15min")
     candles_1h = get_candles(symbol, "1h")
     candles_5m = get_candles(symbol, "5min")
     if len(candles) < 100 or len(candles_1h) < 60 or len(candles_5m) < 60:
         continue
-
     prices = [float(c["close"]) for c in candles]
     prices_1h = [float(c["close"]) for c in candles_1h]
     prices_5m = [float(c["close"]) for c in candles_5m]
     price = prices[-1]
-
     ema9, ema21, ema50 = ema(prices,9), ema(prices,21), ema(prices,50)
     trend_1h_up = prices_1h[-1] > ema(prices_1h, 50)
     trend_1h_down = prices_1h[-1] < ema(prices_1h, 50)
     trend_5m_up = prices_5m[-1] > ema(prices_5m, 21) and ema(prices_5m,9) > ema(prices_5m,21)
     trend_5m_down = prices_5m[-1] < ema(prices_5m, 21) and ema(prices_5m,9) < ema(prices_5m,21)
-
     rsi_value = rsi(prices)
     macd = ema(prices,12) - ema(prices,26)
     macd_prev = ema(prices[:-1],12) - ema(prices[:-1],26)
     atr_value = atr_list(candles, 14)[-1]
     adx_value = adx(candles)
     st_direction = supertrend_direction(candles)
-
     vwap_value = vwap(candles)
     bollinger_mid = sum(prices[-20:]) / 20
     stoch_value = stochastic(candles)
     momentum = price - prices[-15]
-
     swing_high = max(float(c["high"]) for c in candles[-21:-1])
     swing_low = min(float(c["low"]) for c in candles[-21:-1])
     bos_up = price > swing_high
@@ -204,41 +261,10 @@ for symbol in SYMBOLS:
     fvg_down = float(candles[-1]["high"]) < float(candles[-3]["low"])
     smc_up = bos_up or fvg_up
     smc_down = bos_down or fvg_down
-
-    buy_score = sum([
-        ema9 > ema21,
-        price > ema50,
-        55 <= rsi_value <= 70,
-        macd > macd_prev,
-        momentum > 0,
-        adx_value >= 25,
-        st_direction == 1,
-        trend_1h_up,
-        trend_5m_up,
-        price > vwap_value,
-        price > bollinger_mid,
-        55 <= stoch_value <= 80,
-        smc_up
-    ])
-    sell_score = sum([
-        ema9 < ema21,
-        price < ema50,
-        30 <= rsi_value <= 45,
-        macd < macd_prev,
-        momentum < 0,
-        adx_value >= 25,
-        st_direction == -1,
-        trend_1h_down,
-        trend_5m_down,
-        price < vwap_value,
-        price < bollinger_mid,
-        20 <= stoch_value <= 45,
-        smc_down
-    ])
-
+    buy_score = sum([ema9 > ema21, price > ema50, 55 <= rsi_value <= 70, macd > macd_prev, momentum > 0, adx_value >= 25, st_direction == 1, trend_1h_up, trend_5m_up, price > vwap_value, price > bollinger_mid, 55 <= stoch_value <= 80, smc_up])
+    sell_score = sum([ema9 < ema21, price < ema50, 30 <= rsi_value <= 45, macd < macd_prev, momentum < 0, adx_value >= 25, st_direction == -1, trend_1h_down, trend_5m_down, price < vwap_value, price < bollinger_mid, 20 <= stoch_value <= 45, smc_down])
     decimals = 2 if symbol == "XAU/USD" else 5
     fmt = lambda x: f"{x:.{decimals}f}"
-
     signal = None
     score = 0
     if buy_score >= 9:
@@ -251,9 +277,8 @@ for symbol in SYMBOLS:
         sl = price + (atr_value * 1.2)
         tp1 = price - (atr_value * 1.8)
         tp2 = price - (atr_value * 3)
-
     print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1))
-    if signal and (adx_value < 25 or ("BUY" in signal and (rsi_value > 70 or stoch_value > 85)) or ("SELL" in signal and (rsi_value < 30 or stoch_value < 15))): 
+    if signal and (adx_value < 25 or ("BUY" in signal and (rsi_value > 70 or stoch_value > 85)) or ("SELL" in signal and (rsi_value < 30 or stoch_value < 15))):
         print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "Stoch:", round(stoch_value,1))
         signal = None
     if signal:
@@ -261,25 +286,8 @@ for symbol in SYMBOLS:
         if blocked_news:
             print(symbol, "News block:", blocked_news)
             signal = None
-
     if signal:
         trade = place_trade(symbol, signal, sl, tp1)
-        send_telegram(
-            f"{signal} - FOREX SIGNAL\n\n"
-            f"Pair: {symbol}\n"
-            f"Timeframe: 15 Minutes\n"
-            f"Confirmation: 1H + 5M + SMC\n"
-            f"Strength: {score}/13\n"
-            f"📰 News: Clear, no high-impact news near\n\n"
-            f"Entry: {fmt(price)}\n"
-            f"Stop Loss: {fmt(sl)}\n"
-            f"Take Profit 1: {fmt(tp1)}\n"
-            f"Take Profit 2: {fmt(tp2)}\n\n"
-            f"RSI: {rsi_value:.1f}\n"
-            f"ADX: {adx_value:.1f}\n"
-            f"Stochastic: {stoch_value:.1f}\n"
-            f"Momentum: {'Positive' if momentum > 0 else 'Negative'}\n\n"
-            f"⚠️ No signal is 100% sure. Use proper risk management."
-        ) ; sent_signal=True
-
-    if signal: open("last_signal.txt", "w").write(str(__import__("time").time()))
+        send_telegram(f"{signal} - FOREX SIGNAL\n\nPair: {symbol}\nTimeframe: 15 Minutes\nConfirmation: 1H + 5M + SMC\nStrength: {score}/13\n📰 News: Clear, no high-impact news near\n\nEntry: {fmt(price)}\nStop Loss: {fmt(sl)}\nTake Profit 1: {fmt(tp1)}\nTake Profit 2: {fmt(tp2)}\n\nRSI: {rsi_value:.1f}\nADX: {adx_value:.1f}\nStochastic: {stoch_value:.1f}\nMomentum: {'Positive' if momentum > 0 else 'Negative'}\n\n⚠️ No signal is 100% sure. Use proper risk management.")
+    if signal:
+        open("last_signal.txt", "w").write(str(time.time()))
