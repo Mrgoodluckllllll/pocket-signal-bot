@@ -1,9 +1,14 @@
 name: Pocket Signal Bot
 
 on:
-
-      
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "trade or report"
+        required: false
+        default: "trade"
+        type: string
+
 permissions:
   contents: write
 
@@ -27,8 +32,11 @@ jobs:
           MT5_LOGIN: ${{ secrets.MT5_LOGIN }}
           MT5_PASSWORD: ${{ secrets.MT5_PASSWORD }}
           MT5_SERVER: ${{ secrets.MT5_SERVER }}
+          MODE: ${{ inputs.mode || 'trade' }}
         run: python main.py
+
       - name: Save memory
+        if: ${{ inputs.mode != 'report' }}
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
