@@ -15,8 +15,6 @@ CHAT_ID = "8896025838"
 MODE = os.environ.get("MODE", "trade").strip().lower()
 SYMBOLS = ["GBP/USD", "XAU/USD"]
 import time
-if MODE != "report" and os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<1800:
-    exit(print("Cooldown active"))
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     data = urllib.parse.urlencode({"chat_id": CHAT_ID, "text": message}).encode()
@@ -42,38 +40,81 @@ def tickerall_get(headers, account_id, path):
     req = urllib.request.Request(f"https://api.tickerall.com/v1/accounts/{account_id}/{path}", headers=headers)
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read().decode())
-def daily_report():
-    headers, account_id = tickerall_session()
+def manage_breakeven():
+    try:
+        headers, account_id = tickerall_session()
+        positions = tickerall_get(headers, account_id, "positions")
+        if isinstance(positions, dict):
+            positions = positions.get("positions", [])
+        print("Manager positions:", positions)
+        for p in positions:
+            ticket = p.get("ticket") or p.get("id") or p.get("positionId")
+            side = str(p.get("side") or p.get("type") or p.get("direction") or "").upper()
+            entry = float(p.get("openPrice") or p.get("entryPrice") or p.get("priceOpen") or p.get("open_price") or 0)
+            current = float(p.get("currentPrice") or p.get("priceCurrent") or p.get("marketPrice") or p.get("current_price") or 0)
+            sl = float(p.get("stopLoss") or p.get("sl") or 0)
+            if not ticket or not entry or not current or not sl:
+                print("Manager skip, missing field:", p)
+                continue
+            risk = abs(entry - sl)
+            is_buy = "BUY" in side or side == "0"
+            hit = current >= entry + risk if is_buy else current <= entry - risk
+            already = sl >= entry if is_buy else sl <= entry
+            print("Manager check:", p.get("symbol"), side, entry, current, sl, "hit:", hit, "already BE:", already)
+            if hit and not already:
+                req = urllib.request.Request(f"https://api.tickerall.com/v1/accounts/{account_id}/positions/{ticket}", data=json.dumps({"stopLoss": round(entry, 5)}).encode(), headers=headers, method="PATCH")
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    print("Breakeven result:", r.read().decode())
+                send_telegram(f"🛡️ BREAKEVEN SET\n\nPair: {p.get('symbol')}\nEntry: {entry}\nSL don move go entry. Risk-free now.")
+    except Exception as e:
+        print("Manager error:", e)
+def session_open(symbol):
+    lagos = datetime.now(timezone.utc) + timedelta(hours=1)
+    if lagos.weekday() >= 5:
+        return False
+    if lagos.weekday() == 4 and lagos.hour >= 20:
+        return False
+    if symbol == "XAU/USD":
+        return 9 <= lagos.hour < 22
+    return 8 <= lagos.hour < 22
+def today_profits(headers, account_id):
     history = tickerall_get(headers, account_id, "history")
     print("History raw:", history)
-    if isinstance(history, dict):
-        trades = history.get("history") or history.get("trades") or history.get("data") or history.get("items") or []
-    else:
-        trades = history
-    lagos_today = (datetime.now(timezone.utc) + timedelta(hours=1)).date().isoformat()
+    trades = history.get("history") or history.get("trades") or history.get("data") or history.get("items") or [] if isinstance(history, dict) else history
+    today = (datetime.now(timezone.utc) + timedelta(hours=1)).date().isoformat()
     utc_today = datetime.now(timezone.utc).date().isoformat()
-    today_trades = []
+    profits = []
     for t in trades:
         if not isinstance(t, dict):
             continue
-        raw_time = t.get("closeTime") or t.get("closedAt") or t.get("close_time") or t.get("brokerCloseTime") or t.get("time") or ""
-        date_text = str(raw_time)[:10]
-        if isinstance(raw_time, (int, float)):
-            ts = raw_time / 1000 if raw_time > 10000000000 else raw_time
+        raw = t.get("closeTime") or t.get("closedAt") or t.get("close_time") or t.get("brokerCloseTime") or t.get("time") or ""
+        date_text = str(raw)[:10]
+        if isinstance(raw, (int, float)):
+            ts = raw / 1000 if raw > 10000000000 else raw
             date_text = (datetime.fromtimestamp(ts, timezone.utc) + timedelta(hours=1)).date().isoformat()
-        if date_text in (lagos_today, utc_today):
-            today_trades.append(t)
-    profits = []
-    for t in today_trades:
-        p = t.get("profit", t.get("netProfit", t.get("pnl", 0))) or 0
-        profits.append(float(p) + float(t.get("swap", 0) or 0) + float(t.get("commission", 0) or 0))
+        if date_text in (today, utc_today):
+            profits.append(float(t.get("profit", t.get("netProfit", t.get("pnl", 0))) or 0) + float(t.get("swap", 0) or 0) + float(t.get("commission", 0) or 0))
+    return profits
+def daily_limit_hit():
+    try:
+        headers, account_id = tickerall_session()
+        profits = today_profits(headers, account_id)
+        losses = sum(1 for p in profits if p < 0)
+        print(f"Daily guard: trades {len(profits)}, losses {losses}, profit {sum(profits):+.2f}")
+        return losses >= 3 or len(profits) >= 4
+    except Exception as e:
+        print("Daily guard error:", e)
+        return False
+def daily_report():
+    headers, account_id = tickerall_session()
+    profits = today_profits(headers, account_id)
     wins = sum(1 for p in profits if p > 0)
     losses = sum(1 for p in profits if p < 0)
-    total = sum(profits)
     positions = tickerall_get(headers, account_id, "positions")
     if isinstance(positions, dict):
         positions = positions.get("positions", [])
-    send_telegram(f"📊 DAILY REPORT - {lagos_today}\n\nClosed trades: {len(today_trades)}\nWins: {wins}\nLosses: {losses}\nTotal profit: {total:+.2f} USD\nStill open: {len(positions)}")
+    lagos_today = (datetime.now(timezone.utc) + timedelta(hours=1)).date().isoformat()
+    send_telegram(f"📊 DAILY REPORT - {lagos_today}\n\nClosed trades: {len(profits)}\nWins: {wins}\nLosses: {losses}\nTotal profit: {sum(profits):+.2f} USD\nStill open: {len(positions)}")
 def place_trade(symbol, signal, sl, tp, score):
     import uuid
     headers, account_id = tickerall_session()
@@ -196,10 +237,22 @@ def vwap(candles, period=50):
     for c in candles[-period:]:
         total += (float(c["high"]) + float(c["low"]) + float(c["close"])) / 3
     return total / period
+if MODE != "report":
+    manage_breakeven()
+    minute = datetime.now(timezone.utc).minute
+    if MODE != "force" and minute % 15 not in (3, 4, 5, 6, 7):
+        exit(print(f"Manager only run, minute {minute}, signal check skip"))
+    if os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<1800:
+        exit(print("Cooldown active"))
+    if MODE != "force" and daily_limit_hit():
+        exit(print("Daily limit hit, bot rest till tomorrow"))
 if MODE == "report":
     daily_report()
     exit()
 for symbol in SYMBOLS:
+    if MODE != "force" and not session_open(symbol):
+        print(symbol, "Session closed, skip")
+        continue
     candles = get_candles(symbol, "15min")
     candles_1h = get_candles(symbol, "1h")
     candles_4h = get_candles(symbol, "4h")
