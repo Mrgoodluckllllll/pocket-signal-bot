@@ -13,18 +13,15 @@ MT5_PASSWORD = os.environ["MT5_PASSWORD"].strip()
 MT5_SERVER = os.environ["MT5_SERVER"].strip()
 CHAT_ID = "8896025838"
 MODE = os.environ.get("MODE", "trade").strip().lower()
-
 SYMBOLS = ["GBP/USD", "XAU/USD"]
 import time
 if MODE != "report" and os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<3600:
     exit(print("Cooldown active"))
-
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
     data = urllib.parse.urlencode({"chat_id": CHAT_ID, "text": message}).encode()
     urllib.request.urlopen(url, data=data, timeout=20)
     print("Telegram message sent")
-
 def error_alert(exc_type, exc, tb):
     try:
         send_telegram(f"⚠️ BOT ERROR\n\nMode: {MODE}\n{exc_type.__name__}: {exc}")
@@ -32,7 +29,6 @@ def error_alert(exc_type, exc, tb):
         pass
     traceback.print_exception(exc_type, exc, tb)
 sys.excepthook = error_alert
-
 def tickerall_session():
     headers = {"Authorization": f"Bearer {TICKERALL_API_KEY}", "Content-Type": "application/json"}
     req = urllib.request.Request("https://api.tickerall.com/v1/sessions", data=json.dumps({"broker": "mt5", "server": MT5_SERVER, "account": MT5_LOGIN, "password": MT5_PASSWORD}).encode(), headers=headers, method="POST")
@@ -42,12 +38,10 @@ def tickerall_session():
     if session.get("isDemo") is False:
         raise Exception("No be demo account, blocked")
     return headers, session["accountId"]
-
 def tickerall_get(headers, account_id, path):
     req = urllib.request.Request(f"https://api.tickerall.com/v1/accounts/{account_id}/{path}", headers=headers)
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read().decode())
-
 def daily_report():
     headers, account_id = tickerall_session()
     history = tickerall_get(headers, account_id, "history")
@@ -79,15 +73,7 @@ def daily_report():
     positions = tickerall_get(headers, account_id, "positions")
     if isinstance(positions, dict):
         positions = positions.get("positions", [])
-    send_telegram(
-        f"📊 DAILY REPORT - {lagos_today}\n\n"
-        f"Closed trades: {len(today_trades)}\n"
-        f"Wins: {wins}\n"
-        f"Losses: {losses}\n"
-        f"Total profit: {total:+.2f} USD\n"
-        f"Still open: {len(positions)}"
-    )
-
+    send_telegram(f"📊 DAILY REPORT - {lagos_today}\n\nClosed trades: {len(today_trades)}\nWins: {wins}\nLosses: {losses}\nTotal profit: {total:+.2f} USD\nStill open: {len(positions)}")
 def place_trade(symbol, signal, sl, tp):
     import uuid
     headers, account_id = tickerall_session()
@@ -106,7 +92,6 @@ def place_trade(symbol, signal, sl, tp):
     order = post(f"https://api.tickerall.com/v1/accounts/{account_id}/orders", {"type": "market", "symbol": symbol.replace("/", ""), "side": "BUY" if "BUY" in signal else "SELL", "volume": 0.01, "stopLoss": round(sl, 5), "takeProfit": round(tp, 5), "comment": "PocketSignalBot"})
     print("Trade result:", order)
     return order
-
 def news_block(symbol):
     try:
         req = urllib.request.Request("https://nfs.faireconomy.media/ff_calendar_thisweek.json", headers={"User-Agent": "Mozilla/5.0"})
@@ -128,7 +113,6 @@ def news_block(symbol):
         if minutes <= 30:
             return f"{event.get('country')} {event.get('title')} in {int((event_time-now).total_seconds()/60)} mins"
     return None
-
 def get_candles(symbol, interval="15min"):
     params = urllib.parse.urlencode({"symbol": symbol, "interval": interval, "outputsize": 200, "apikey": TWELVE_API_KEY})
     url = f"https://api.twelvedata.com/time_series?{params}"
@@ -137,14 +121,12 @@ def get_candles(symbol, interval="15min"):
     if "values" not in data:
         raise Exception(f"TwelveData error {symbol} {interval}: {data}")
     return list(reversed(data["values"]))
-
 def ema(prices, period):
     k = 2 / (period + 1)
     v = prices[0]
     for p in prices[1:]:
         v = p * k + v * (1 - k)
     return v
-
 def rsi(prices, period=14):
     gains = [max(prices[i]-prices[i-1], 0) for i in range(1, len(prices))]
     losses = [max(prices[i-1]-prices[i], 0) for i in range(1, len(prices))]
@@ -153,7 +135,6 @@ def rsi(prices, period=14):
     if avg_loss == 0:
         return 100
     return 100 - (100 / (1 + avg_gain / avg_loss))
-
 def atr_list(candles, period=10):
     ranges = []
     for i in range(1, len(candles)):
@@ -166,7 +147,6 @@ def atr_list(candles, period=10):
         start = max(0, i-period+1)
         result.append(sum(ranges[start:i+1]) / (i-start+1))
     return result
-
 def supertrend_direction(candles, period=10, multiplier=3):
     atrs = atr_list(candles, period)
     direction = 1
@@ -190,7 +170,6 @@ def supertrend_direction(candles, period=10, multiplier=3):
         elif close < final_lower:
             direction = -1
     return direction
-
 def adx(candles, period=14):
     plus_dm, minus_dm, trs = [], [], []
     for i in range(1, len(candles)):
@@ -209,25 +188,14 @@ def adx(candles, period=14):
     if plus_di + minus_di == 0:
         return 0
     return 100 * abs(plus_di - minus_di) / (plus_di + minus_di)
-
 def vwap(candles, period=50):
     total = 0
     for c in candles[-period:]:
         total += (float(c["high"]) + float(c["low"]) + float(c["close"])) / 3
     return total / period
-
-def stochastic(candles, period=14):
-    highs = [float(c["high"]) for c in candles[-period:]]
-    lows = [float(c["low"]) for c in candles[-period:]]
-    close = float(candles[-1]["close"])
-    if max(highs) == min(lows):
-        return 50
-    return 100 * (close - min(lows)) / (max(highs) - min(lows))
-
 if MODE == "report":
     daily_report()
     exit()
-
 for symbol in SYMBOLS:
     candles = get_candles(symbol, "15min")
     candles_1h = get_candles(symbol, "1h")
@@ -250,9 +218,6 @@ for symbol in SYMBOLS:
     adx_value = adx(candles)
     st_direction = supertrend_direction(candles)
     vwap_value = vwap(candles)
-    bollinger_mid = sum(prices[-20:]) / 20
-    stoch_value = stochastic(candles)
-    momentum = price - prices[-15]
     swing_high = max(float(c["high"]) for c in candles[-21:-1])
     swing_low = min(float(c["low"]) for c in candles[-21:-1])
     bos_up = price > swing_high
@@ -261,25 +226,25 @@ for symbol in SYMBOLS:
     fvg_down = float(candles[-1]["high"]) < float(candles[-3]["low"])
     smc_up = bos_up or fvg_up
     smc_down = bos_down or fvg_down
-    buy_score = sum([ema9 > ema21, price > ema50, 55 <= rsi_value <= 70, macd > macd_prev, momentum > 0, adx_value >= 25, st_direction == 1, trend_1h_up, trend_5m_up, price > vwap_value, price > bollinger_mid, 55 <= stoch_value <= 80, smc_up])
-    sell_score = sum([ema9 < ema21, price < ema50, 30 <= rsi_value <= 45, macd < macd_prev, momentum < 0, adx_value >= 25, st_direction == -1, trend_1h_down, trend_5m_down, price < vwap_value, price < bollinger_mid, 20 <= stoch_value <= 45, smc_down])
+    buy_score = sum([ema9 > ema21, price > ema50, 55 <= rsi_value <= 70, macd > macd_prev, adx_value >= 25, st_direction == 1, trend_1h_up, trend_5m_up, price > vwap_value, smc_up])
+    sell_score = sum([ema9 < ema21, price < ema50, 30 <= rsi_value <= 45, macd < macd_prev, adx_value >= 25, st_direction == -1, trend_1h_down, trend_5m_down, price < vwap_value, smc_down])
     decimals = 2 if symbol == "XAU/USD" else 5
     fmt = lambda x: f"{x:.{decimals}f}"
     signal = None
     score = 0
-    if buy_score >= 9:
+    if buy_score >= 7:
         signal, score = "🟢 BUY", buy_score
         sl = price - (atr_value * 1.2)
         tp1 = price + (atr_value * 1.8)
         tp2 = price + (atr_value * 3)
-    elif sell_score >= 9:
+    elif sell_score >= 7:
         signal, score = "🔴 SELL", sell_score
         sl = price + (atr_value * 1.2)
         tp1 = price - (atr_value * 1.8)
         tp2 = price - (atr_value * 3)
     print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1))
-    if signal and (adx_value < 25 or ("BUY" in signal and (rsi_value > 70 or stoch_value > 85)) or ("SELL" in signal and (rsi_value < 30 or stoch_value < 15))):
-        print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "Stoch:", round(stoch_value,1))
+    if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 70) or ("SELL" in signal and rsi_value < 30)):
+        print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1))
         signal = None
     if signal:
         blocked_news = news_block(symbol)
@@ -288,6 +253,6 @@ for symbol in SYMBOLS:
             signal = None
     if signal:
         trade = place_trade(symbol, signal, sl, tp1)
-        send_telegram(f"{signal} - FOREX SIGNAL\n\nPair: {symbol}\nTimeframe: 15 Minutes\nConfirmation: 1H + 5M + SMC\nStrength: {score}/13\n📰 News: Clear, no high-impact news near\n\nEntry: {fmt(price)}\nStop Loss: {fmt(sl)}\nTake Profit 1: {fmt(tp1)}\nTake Profit 2: {fmt(tp2)}\n\nRSI: {rsi_value:.1f}\nADX: {adx_value:.1f}\nStochastic: {stoch_value:.1f}\nMomentum: {'Positive' if momentum > 0 else 'Negative'}\n\n⚠️ No signal is 100% sure. Use proper risk management.")
+        send_telegram(f"{signal} - FOREX SIGNAL\n\nPair: {symbol}\nTimeframe: 15 Minutes\nConfirmation: 1H + 5M + SMC\nStrength: {score}/10\n📰 News: Clear, no high-impact news near\n\nEntry: {fmt(price)}\nStop Loss: {fmt(sl)}\nTake Profit 1: {fmt(tp1)}\nTake Profit 2: {fmt(tp2)}\n\nRSI: {rsi_value:.1f}\nADX: {adx_value:.1f}\n\n⚠️ No signal is 100% sure. Use proper risk management.")
     if signal:
         open("last_signal.txt", "w").write(str(time.time()))
