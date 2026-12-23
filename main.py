@@ -253,7 +253,7 @@ for symbol in SYMBOLS:
     if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 80) or ("SELL" in signal and rsi_value < 20)):
         print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1))
         signal = None
-    if signal and abs(price - ema21) > atr_value * 0.6:
+    if signal and abs(price - ema21) > atr_value * 1.0:
         print(symbol, "Entry block: price don run far from EMA21, no chase")
         signal = None
     if signal and "BUY" in signal and price < swing_high < tp1:
