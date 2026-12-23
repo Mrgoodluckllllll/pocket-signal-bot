@@ -256,3 +256,4 @@ for symbol in SYMBOLS:
         send_telegram(f"{signal} - FOREX SIGNAL\n\nPair: {symbol}\nTimeframe: 15 Minutes\nConfirmation: 1H + 5M + SMC\nStrength: {score}/10\n📰 News: Clear, no high-impact news near\n\nEntry: {fmt(price)}\nStop Loss: {fmt(sl)}\nTake Profit 1: {fmt(tp1)}\nTake Profit 2: {fmt(tp2)}\n\nRSI: {rsi_value:.1f}\nADX: {adx_value:.1f}\n\n⚠️ No signal is 100% sure. Use proper risk management.")
     if signal:
         open("last_signal.txt", "w").write(str(time.time()))
+        break
