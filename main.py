@@ -72,11 +72,9 @@ def session_open(symbol):
     lagos = datetime.now(timezone.utc) + timedelta(hours=1)
     if lagos.weekday() >= 5:
         return False
-    if lagos.weekday() == 4 and lagos.hour >= 20:
-        return False
     if symbol == "XAU/USD":
-        return 9 <= lagos.hour < 22
-    return 8 <= lagos.hour < 22
+        return 9 <= lagos.hour < 20
+    return 8 <= lagos.hour < 20
 def today_profits(headers, account_id):
     history = tickerall_get(headers, account_id, "history")
     print("History raw:", history)
@@ -259,11 +257,16 @@ for symbol in SYMBOLS:
     candles_5m = get_candles(symbol, "5min")
     if len(candles) < 100 or len(candles_1h) < 60 or len(candles_4h) < 60 or len(candles_5m) < 60:
         continue
+    live_price = float(candles[-1]["close"])
+    candles = candles[:-1]
+    candles_1h = candles_1h[:-1]
+    candles_4h = candles_4h[:-1]
+    candles_5m = candles_5m[:-1]
     prices = [float(c["close"]) for c in candles]
     prices_1h = [float(c["close"]) for c in candles_1h]
     prices_4h = [float(c["close"]) for c in candles_4h]
     prices_5m = [float(c["close"]) for c in candles_5m]
-    price = prices[-1]
+    price = live_price
     ema9, ema21, ema50 = ema(prices,9), ema(prices,21), ema(prices,50)
     trend_1h_up = prices_1h[-1] > ema(prices_1h, 50)
     trend_1h_down = prices_1h[-1] < ema(prices_1h, 50)
@@ -294,15 +297,25 @@ for symbol in SYMBOLS:
     score = 0
     if buy_score >= 7:
         signal, score = "🟢 BUY", buy_score
-        sl = price - (atr_value * 1.2)
-        tp1 = price + (atr_value * 1.8)
-        tp2 = price + (atr_value * 3)
+        recent_low = min(float(c["low"]) for c in candles[-6:])
+        sl = min(price - (atr_value * 1.2), recent_low - (atr_value * 0.2))
+        risk = price - sl
+        tp1 = price + (risk * 1.5)
+        tp2 = price + (risk * 2.5)
     elif sell_score >= 7:
         signal, score = "🔴 SELL", sell_score
-        sl = price + (atr_value * 1.2)
-        tp1 = price - (atr_value * 1.8)
-        tp2 = price - (atr_value * 3)
+        recent_high = max(float(c["high"]) for c in candles[-6:])
+        sl = max(price + (atr_value * 1.2), recent_high + (atr_value * 0.2))
+        risk = sl - price
+        tp1 = price - (risk * 1.5)
+        tp2 = price - (risk * 2.5)
     print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN")
+    if signal and "BUY" in signal and not (trend_1h_up and trend_4h_up and trend_5m_up and smc_up):
+        print(symbol, "Confirmation block: BUY confirmation no complete")
+        signal = None
+    if signal and "SELL" in signal and not (trend_1h_down and trend_4h_down and trend_5m_down and smc_down):
+        print(symbol, "Confirmation block: SELL confirmation no complete")
+        signal = None
     if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 80) or ("SELL" in signal and rsi_value < 20)):
         print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1))
         signal = None
