@@ -15,7 +15,7 @@ CHAT_ID = "8896025838"
 MODE = os.environ.get("MODE", "trade").strip().lower()
 SYMBOLS = ["GBP/USD", "XAU/USD"]
 import time
-if MODE != "report" and os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<3600:
+if MODE != "report" and os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<7200:
     exit(print("Cooldown active"))
 def send_telegram(message):
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
