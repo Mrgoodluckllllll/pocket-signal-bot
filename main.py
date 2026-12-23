@@ -202,16 +202,20 @@ if MODE == "report":
 for symbol in SYMBOLS:
     candles = get_candles(symbol, "15min")
     candles_1h = get_candles(symbol, "1h")
+    candles_4h = get_candles(symbol, "4h")
     candles_5m = get_candles(symbol, "5min")
-    if len(candles) < 100 or len(candles_1h) < 60 or len(candles_5m) < 60:
+    if len(candles) < 100 or len(candles_1h) < 60 or len(candles_4h) < 60 or len(candles_5m) < 60:
         continue
     prices = [float(c["close"]) for c in candles]
     prices_1h = [float(c["close"]) for c in candles_1h]
+    prices_4h = [float(c["close"]) for c in candles_4h]
     prices_5m = [float(c["close"]) for c in candles_5m]
     price = prices[-1]
     ema9, ema21, ema50 = ema(prices,9), ema(prices,21), ema(prices,50)
     trend_1h_up = prices_1h[-1] > ema(prices_1h, 50)
     trend_1h_down = prices_1h[-1] < ema(prices_1h, 50)
+    trend_4h_up = prices_4h[-1] > ema(prices_4h, 50)
+    trend_4h_down = prices_4h[-1] < ema(prices_4h, 50)
     trend_5m_up = prices_5m[-1] > ema(prices_5m, 21) and ema(prices_5m,9) > ema(prices_5m,21)
     trend_5m_down = prices_5m[-1] < ema(prices_5m, 21) and ema(prices_5m,9) < ema(prices_5m,21)
     rsi_value = rsi(prices)
@@ -229,8 +233,8 @@ for symbol in SYMBOLS:
     fvg_down = float(candles[-1]["high"]) < float(candles[-3]["low"])
     smc_up = bos_up or fvg_up
     smc_down = bos_down or fvg_down
-    buy_score = sum([ema9 > ema21, price > ema50, 55 <= rsi_value <= 70, macd > macd_prev, adx_value >= 25, st_direction == 1, trend_1h_up, trend_5m_up, price > vwap_value, smc_up])
-    sell_score = sum([ema9 < ema21, price < ema50, 30 <= rsi_value <= 45, macd < macd_prev, adx_value >= 25, st_direction == -1, trend_1h_down, trend_5m_down, price < vwap_value, smc_down])
+    buy_score = sum([ema9 > ema21, price > ema50, 55 <= rsi_value <= 70, macd > macd_prev, adx_value >= 25, st_direction == 1, trend_1h_up and trend_4h_up, trend_5m_up, price > vwap_value, smc_up])
+    sell_score = sum([ema9 < ema21, price < ema50, 30 <= rsi_value <= 45, macd < macd_prev, adx_value >= 25, st_direction == -1, trend_1h_down and trend_4h_down, trend_5m_down, price < vwap_value, smc_down])
     decimals = 2 if symbol == "XAU/USD" else 5
     fmt = lambda x: f"{x:.{decimals}f}"
     signal = None
@@ -245,7 +249,7 @@ for symbol in SYMBOLS:
         sl = price + (atr_value * 1.2)
         tp1 = price - (atr_value * 1.8)
         tp2 = price - (atr_value * 3)
-    print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1))
+    print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN")
     if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 70) or ("SELL" in signal and rsi_value < 30)):
         print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1))
         signal = None
@@ -269,7 +273,7 @@ for symbol in SYMBOLS:
             print(symbol, "Trade skipped:", trade.get("skipped"))
             signal = None
         else:
-            send_telegram(f"{signal} - FOREX SIGNAL\n\nPair: {symbol}\nTimeframe: 15 Minutes\nConfirmation: 1H + 5M + SMC\nStrength: {score}/10\n📰 News: Clear, no high-impact news near\n\nEntry: {fmt(price)}\nStop Loss: {fmt(sl)}\nTake Profit 1: {fmt(tp1)}\nTake Profit 2: {fmt(tp2)}\n\nRSI: {rsi_value:.1f}\nADX: {adx_value:.1f}\n\n⚠️ No signal is 100% sure. Use proper risk management.")
+            send_telegram(f"{signal} - FOREX SIGNAL\n\nPair: {symbol}\nTimeframe: 15 Minutes\nConfirmation: 4H + 1H + 5M + SMC\nStrength: {score}/10\n📰 News: Clear, no high-impact news near\n\nEntry: {fmt(price)}\nStop Loss: {fmt(sl)}\nTake Profit 1: {fmt(tp1)}\nTake Profit 2: {fmt(tp2)}\n\nRSI: {rsi_value:.1f}\nADX: {adx_value:.1f}\n\n⚠️ No signal is 100% sure. Use proper risk management.")
     if signal:
         open("last_signal.txt", "w").write(str(time.time()))
         break
