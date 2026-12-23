@@ -250,7 +250,7 @@ for symbol in SYMBOLS:
         tp1 = price - (atr_value * 1.8)
         tp2 = price - (atr_value * 3)
     print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN")
-    if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 70) or ("SELL" in signal and rsi_value < 30)):
+    if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 80) or ("SELL" in signal and rsi_value < 20)):
         print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1))
         signal = None
     if signal and abs(price - ema21) > atr_value * 0.6:
