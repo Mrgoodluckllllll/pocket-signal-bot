@@ -316,10 +316,10 @@ for symbol in SYMBOLS:
     if signal and "SELL" in signal and smc_up:
         print(symbol, "SMC block: SELL signal but SMC_UP dey, no fight structure")
         signal = None
-    if signal and "BUY" in signal and not (trend_1h_up and trend_4h_up and trend_5m_up and (smc_up or score >= 8)):
+    if signal and "BUY" in signal and not ((trend_1h_up and trend_4h_up and trend_5m_up and (smc_up or score >= 8)) or (score >= 9 and smc_up and trend_5m_up and (trend_4h_up or trend_1h_up))):
         print(symbol, "Confirmation block: BUY confirmation no complete")
         signal = None
-    if signal and "SELL" in signal and not (trend_1h_down and trend_4h_down and trend_5m_down and (smc_down or score >= 8)):
+    if signal and "SELL" in signal and not ((trend_1h_down and trend_4h_down and trend_5m_down and (smc_down or score >= 8)) or (score >= 9 and smc_down and trend_5m_down and (trend_4h_down or trend_1h_down))):
         print(symbol, "Confirmation block: SELL confirmation no complete")
         signal = None
     if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 80) or ("SELL" in signal and rsi_value < 20)):
