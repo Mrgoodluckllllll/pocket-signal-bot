@@ -310,6 +310,12 @@ for symbol in SYMBOLS:
         tp1 = price - (risk * 1.5)
         tp2 = price - (risk * 2.5)
     print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN", "5M:", "UP" if trend_5m_up else "DOWN" if trend_5m_down else "FLAT", "SMC_UP:", smc_up, "SMC_DOWN:", smc_down, "BOS_UP:", bos_up, "BOS_DOWN:", bos_down, "FVG_UP:", fvg_up, "FVG_DOWN:", fvg_down)
+    if signal and "BUY" in signal and smc_down:
+        print(symbol, "SMC block: BUY signal but SMC_DOWN dey, no fight structure")
+        signal = None
+    if signal and "SELL" in signal and smc_up:
+        print(symbol, "SMC block: SELL signal but SMC_UP dey, no fight structure")
+        signal = None
     if signal and "BUY" in signal and not (trend_1h_up and trend_4h_up and trend_5m_up and (smc_up or score >= 8)):
         print(symbol, "Confirmation block: BUY confirmation no complete")
         signal = None
