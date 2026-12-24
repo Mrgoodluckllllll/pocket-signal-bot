@@ -27,7 +27,12 @@ def error_alert(exc_type, exc, tb):
         pass
     traceback.print_exception(exc_type, exc, tb)
 sys.excepthook = error_alert
+_SESSION_CACHE = None
 def tickerall_session():
+    global _SESSION_CACHE
+    if _SESSION_CACHE:
+        headers, account_id = _SESSION_CACHE
+        return dict(headers), account_id
     headers = {"Authorization": f"Bearer {TICKERALL_API_KEY}", "Content-Type": "application/json"}
     req = urllib.request.Request("https://api.tickerall.com/v1/sessions", data=json.dumps({"broker": "mt5", "server": MT5_SERVER, "account": MT5_LOGIN, "password": MT5_PASSWORD}).encode(), headers=headers, method="POST")
     with urllib.request.urlopen(req, timeout=60) as r:
@@ -35,6 +40,7 @@ def tickerall_session():
     print("TickerAll session:", session)
     if session.get("isDemo") is False:
         raise Exception("No be demo account, blocked")
+    _SESSION_CACHE = (dict(headers), session["accountId"])
     return headers, session["accountId"]
 def tickerall_get(headers, account_id, path):
     req = urllib.request.Request(f"https://api.tickerall.com/v1/accounts/{account_id}/{path}", headers=headers)
@@ -101,8 +107,41 @@ def daily_limit_hit():
         print(f"Daily guard: trades {len(profits)}, losses {losses}, profit {sum(profits):+.2f}")
         return losses >= 3 or len(profits) >= 4
     except Exception as e:
-        print("Daily guard error:", e)
-        return False
+        print("Daily guard error, block for safety:", e)
+        return True
+def parse_time(raw):
+    if isinstance(raw, (int, float)):
+        ts = raw / 1000 if raw > 10000000000 else raw
+        return datetime.fromtimestamp(ts, timezone.utc)
+    text = str(raw).replace("Z", "+00:00")
+    dt = datetime.fromisoformat(text)
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+def cooldown_active():
+    try:
+        headers, account_id = tickerall_session()
+        positions = tickerall_get(headers, account_id, "positions")
+        if isinstance(positions, dict):
+            positions = positions.get("positions", [])
+        history = tickerall_get(headers, account_id, "history")
+        trades = history.get("history") or history.get("trades") or history.get("data") or history.get("items") or [] if isinstance(history, dict) else history
+        times = []
+        for t in list(positions) + list(trades):
+            if not isinstance(t, dict):
+                continue
+            raw = t.get("openTime") or t.get("openedAt") or t.get("open_time") or t.get("brokerOpenTime") or t.get("closeTime") or t.get("closedAt") or t.get("time")
+            if raw:
+                try:
+                    times.append(parse_time(raw))
+                except Exception:
+                    pass
+        if not times:
+            return False
+        age = (datetime.now(timezone.utc) - max(times)).total_seconds()
+        print(f"Cooldown check: last trade {int(age/60)} mins ago")
+        return age < 1800
+    except Exception as e:
+        print("Cooldown check error, block for safety:", e)
+        return True
 def daily_report():
     headers, account_id = tickerall_session()
     profits = today_profits(headers, account_id)
@@ -140,8 +179,8 @@ def news_block(symbol):
         with urllib.request.urlopen(req, timeout=20) as r:
             events = json.loads(r.read().decode())
     except Exception as e:
-        print("News calendar error:", e)
-        return "News calendar no load"
+        print("News calendar error, allow signal:", e)
+        return None
     currencies = ["USD", "GBP"] if symbol == "GBP/USD" else ["USD"]
     now = datetime.now(timezone.utc)
     for event in events:
@@ -156,24 +195,57 @@ def news_block(symbol):
             return f"{event.get('country')} {event.get('title')} in {int((event_time-now).total_seconds()/60)} mins"
     return None
 def get_candles(symbol, interval="15min"):
-    params = urllib.parse.urlencode({"symbol": symbol, "interval": interval, "outputsize": 200, "apikey": TWELVE_API_KEY})
+    params = urllib.parse.urlencode({"symbol": symbol, "interval": interval, "outputsize": 2000 if interval == "15min" else 200, "apikey": TWELVE_API_KEY, "timezone": "UTC"})
     url = f"https://api.twelvedata.com/time_series?{params}"
     with urllib.request.urlopen(url, timeout=20) as r:
         data = json.loads(r.read().decode())
     if "values" not in data:
         raise Exception(f"TwelveData error {symbol} {interval}: {data}")
     return list(reversed(data["values"]))
+def resample(candles, minutes):
+    groups = {}
+    order = []
+    for c in candles:
+        dt = parse_time(c["datetime"])
+        bucket = dt.replace(minute=(dt.minute // minutes) * minutes if minutes < 60 else 0, second=0, microsecond=0)
+        if minutes >= 60:
+            bucket = bucket.replace(hour=(dt.hour // (minutes // 60)) * (minutes // 60))
+        key = bucket.isoformat()
+        if key not in groups:
+            groups[key] = {"datetime": key, "open": c["open"], "high": float(c["high"]), "low": float(c["low"]), "close": c["close"]}
+            order.append(key)
+        else:
+            groups[key]["high"] = max(groups[key]["high"], float(c["high"]))
+            groups[key]["low"] = min(groups[key]["low"], float(c["low"]))
+            groups[key]["close"] = c["close"]
+    return [groups[k] for k in order]
 def ema(prices, period):
     k = 2 / (period + 1)
     v = prices[0]
     for p in prices[1:]:
         v = p * k + v * (1 - k)
     return v
+def ema_series(prices, period):
+    k = 2 / (period + 1)
+    result = [prices[0]]
+    for p in prices[1:]:
+        result.append(p * k + result[-1] * (1 - k))
+    return result
+def macd_histogram(prices):
+    ema12 = ema_series(prices, 12)
+    ema26 = ema_series(prices, 26)
+    macd_line = [a - b for a, b in zip(ema12, ema26)]
+    signal_line = ema_series(macd_line, 9)
+    histogram = [a - b for a, b in zip(macd_line, signal_line)]
+    return histogram[-1], histogram[-2]
 def rsi(prices, period=14):
     gains = [max(prices[i]-prices[i-1], 0) for i in range(1, len(prices))]
     losses = [max(prices[i-1]-prices[i], 0) for i in range(1, len(prices))]
-    avg_gain = sum(gains[-period:]) / period
-    avg_loss = sum(losses[-period:]) / period
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+    for i in range(period, len(gains)):
+        avg_gain = (avg_gain * (period - 1) + gains[i]) / period
+        avg_loss = (avg_loss * (period - 1) + losses[i]) / period
     if avg_loss == 0:
         return 100
     return 100 - (100 / (1 + avg_gain / avg_loss))
@@ -185,9 +257,13 @@ def atr_list(candles, period=10):
         prev_close = float(candles[i-1]["close"])
         ranges.append(max(high-low, abs(high-prev_close), abs(low-prev_close)))
     result = []
-    for i in range(len(ranges)):
-        start = max(0, i-period+1)
-        result.append(sum(ranges[start:i+1]) / (i-start+1))
+    for i, value in enumerate(ranges):
+        if i < period:
+            result.append(sum(ranges[:i+1]) / (i+1))
+        elif i == period:
+            result.append(sum(ranges[1:period+1]) / period)
+        else:
+            result.append((result[-1] * (period - 1) + value) / period)
     return result
 def supertrend_direction(candles, period=10, multiplier=3):
     atrs = atr_list(candles, period)
@@ -213,7 +289,7 @@ def supertrend_direction(candles, period=10, multiplier=3):
             direction = -1
     return direction
 def adx(candles, period=14):
-    plus_dm, minus_dm, trs = [], [], []
+    trs, plus_dm, minus_dm = [], [], []
     for i in range(1, len(candles)):
         high, low = float(candles[i]["high"]), float(candles[i]["low"])
         prev_high, prev_low = float(candles[i-1]["high"]), float(candles[i-1]["low"])
@@ -222,25 +298,63 @@ def adx(candles, period=14):
         plus_dm.append(up if up > down and up > 0 else 0)
         minus_dm.append(down if down > up and down > 0 else 0)
         trs.append(max(high-low, abs(high-prev_close), abs(low-prev_close)))
-    tr_sum = sum(trs[-period:])
-    if tr_sum == 0:
-        return 0
-    plus_di = 100 * sum(plus_dm[-period:]) / tr_sum
-    minus_di = 100 * sum(minus_dm[-period:]) / tr_sum
-    if plus_di + minus_di == 0:
-        return 0
-    return 100 * abs(plus_di - minus_di) / (plus_di + minus_di)
+    def wilder(values):
+        result = [sum(values[:period])]
+        for v in values[period:]:
+            result.append(result[-1] - result[-1] / period + v)
+        return result
+    tr_smooth, plus_smooth, minus_smooth = wilder(trs), wilder(plus_dm), wilder(minus_dm)
+    dx_values = []
+    for tr, plus, minus in zip(tr_smooth, plus_smooth, minus_smooth):
+        if tr == 0:
+            continue
+        plus_di = 100 * plus / tr
+        minus_di = 100 * minus / tr
+        if plus_di + minus_di:
+            dx_values.append(100 * abs(plus_di - minus_di) / (plus_di + minus_di))
+    if len(dx_values) < period:
+        return dx_values[-1] if dx_values else 0
+    value = sum(dx_values[:period]) / period
+    for dx in dx_values[period:]:
+        value = (value * (period - 1) + dx) / period
+    return value
 def vwap(candles, period=50):
-    total = 0
-    for c in candles[-period:]:
-        total += (float(c["high"]) + float(c["low"]) + float(c["close"])) / 3
-    return total / period
+    lagos_today = (datetime.now(timezone.utc) + timedelta(hours=1)).date()
+    today_candles = []
+    for c in candles:
+        try:
+            candle_lagos_date = (parse_time(c["datetime"]) + timedelta(hours=1)).date()
+            if candle_lagos_date == lagos_today:
+                today_candles.append(c)
+        except Exception:
+            pass
+    use = today_candles if len(today_candles) >= 10 else candles[-period:]
+    total = sum((float(c["high"]) + float(c["low"]) + float(c["close"])) / 3 for c in use)
+    return total / len(use)
+def fvg_direction(candles, lookback=20):
+    fvg_up = False
+    fvg_down = False
+    start = max(2, len(candles) - lookback)
+    for i in range(start, len(candles)):
+        gap_bottom = float(candles[i-2]["high"])
+        gap_top = float(candles[i]["low"])
+        if gap_top > gap_bottom:
+            filled = any(float(c["low"]) <= gap_bottom for c in candles[i+1:])
+            if not filled:
+                fvg_up, fvg_down = True, False
+        gap_top_down = float(candles[i-2]["low"])
+        gap_bottom_down = float(candles[i]["high"])
+        if gap_bottom_down < gap_top_down:
+            filled = any(float(c["high"]) >= gap_top_down for c in candles[i+1:])
+            if not filled:
+                fvg_up, fvg_down = False, True
+    return fvg_up, fvg_down
 if MODE != "report":
     manage_breakeven()
     minute = datetime.now(timezone.utc).minute
     if MODE != "force" and minute % 15 not in (3, 4, 5, 6, 7):
         exit(print(f"Manager only run, minute {minute}, signal check skip"))
-    if os.path.exists("last_signal.txt") and time.time()-float(open("last_signal.txt").read() or 0)<1800:
+    if MODE != "force" and cooldown_active():
         exit(print("Cooldown active"))
     if MODE != "force" and daily_limit_hit():
         exit(print("Daily limit hit, bot rest till tomorrow"))
@@ -252,9 +366,19 @@ for symbol in SYMBOLS:
         print(symbol, "Session closed, skip")
         continue
     candles = get_candles(symbol, "15min")
-    candles_1h = get_candles(symbol, "1h")
-    candles_4h = get_candles(symbol, "4h")
+    try:
+        candle_time = parse_time(candles[-1]["datetime"])
+        candle_age = (datetime.now(timezone.utc) - candle_time).total_seconds() / 60
+        print(symbol, "Last candle:", candles[-1]["datetime"], "Age mins:", round(candle_age, 1))
+        if MODE != "force" and candle_age > 45:
+            print(symbol, "Market close / stale candle block, skip")
+            continue
+    except Exception as e:
+        print(symbol, "Candle time check error:", e)
+    candles_1h = resample(candles, 60)
+    candles_4h = resample(candles, 240)
     candles_5m = get_candles(symbol, "5min")
+    candles = candles[-200:]
     if len(candles) < 100 or len(candles_1h) < 60 or len(candles_4h) < 60 or len(candles_5m) < 60:
         continue
     live_price = float(candles[-1]["close"])
@@ -275,22 +399,20 @@ for symbol in SYMBOLS:
     trend_5m_up = prices_5m[-1] > ema(prices_5m, 21) and ema(prices_5m,9) > ema(prices_5m,21)
     trend_5m_down = prices_5m[-1] < ema(prices_5m, 21) and ema(prices_5m,9) < ema(prices_5m,21)
     rsi_value = rsi(prices)
-    macd = ema(prices,12) - ema(prices,26)
-    macd_prev = ema(prices[:-1],12) - ema(prices[:-1],26)
+    macd_hist, macd_hist_prev = macd_histogram(prices)
     atr_value = atr_list(candles, 14)[-1]
     adx_value = adx(candles)
     st_direction = supertrend_direction(candles)
     vwap_value = vwap(candles)
     swing_high = max(float(c["high"]) for c in candles[-21:-1])
     swing_low = min(float(c["low"]) for c in candles[-21:-1])
-    bos_up = price > swing_high
-    bos_down = price < swing_low
-    fvg_up = float(candles[-1]["low"]) > float(candles[-3]["high"])
-    fvg_down = float(candles[-1]["high"]) < float(candles[-3]["low"])
+    bos_up = float(candles[-1]["close"]) > swing_high
+    bos_down = float(candles[-1]["close"]) < swing_low
+    fvg_up, fvg_down = fvg_direction(candles)
     smc_up = bos_up or fvg_up
     smc_down = bos_down or fvg_down
-    buy_score = sum([ema9 > ema21, price > ema50, 55 <= rsi_value <= 70, macd > macd_prev, adx_value >= 25, st_direction == 1, trend_1h_up and trend_4h_up, trend_5m_up, price > vwap_value, smc_up])
-    sell_score = sum([ema9 < ema21, price < ema50, 30 <= rsi_value <= 45, macd < macd_prev, adx_value >= 25, st_direction == -1, trend_1h_down and trend_4h_down, trend_5m_down, price < vwap_value, smc_down])
+    buy_score = sum([ema9 > ema21, price > ema50, 55 <= rsi_value <= 70, macd_hist > 0 and macd_hist > macd_hist_prev, adx_value >= 25, st_direction == 1, trend_1h_up and trend_4h_up, trend_5m_up, price > vwap_value, smc_up])
+    sell_score = sum([ema9 < ema21, price < ema50, 30 <= rsi_value <= 45, macd_hist < 0 and macd_hist < macd_hist_prev, adx_value >= 25, st_direction == -1, trend_1h_down and trend_4h_down, trend_5m_down, price < vwap_value, smc_down])
     decimals = 2 if symbol == "XAU/USD" else 5
     fmt = lambda x: f"{x:.{decimals}f}"
     signal = None
@@ -309,7 +431,7 @@ for symbol in SYMBOLS:
         risk = sl - price
         tp1 = price - (risk * 1.5)
         tp2 = price - (risk * 2.5)
-    print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN", "5M:", "UP" if trend_5m_up else "DOWN" if trend_5m_down else "FLAT", "SMC_UP:", smc_up, "SMC_DOWN:", smc_down, "BOS_UP:", bos_up, "BOS_DOWN:", bos_down, "FVG_UP:", fvg_up, "FVG_DOWN:", fvg_down, "ATR:", fmt(atr_value), "EMA21:", fmt(ema21), "DIST:", round(abs(price - ema21) / atr_value, 2))
+    print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "MACD_HIST:", round(macd_hist,5), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN", "5M:", "UP" if trend_5m_up else "DOWN" if trend_5m_down else "FLAT", "SMC_UP:", smc_up, "SMC_DOWN:", smc_down, "BOS_UP:", bos_up, "BOS_DOWN:", bos_down, "FVG_UP:", fvg_up, "FVG_DOWN:", fvg_down, "ATR:", fmt(atr_value), "EMA21:", fmt(ema21), "DIST:", round(abs(price - ema21) / atr_value, 2))
     if signal and "BUY" in signal and smc_down:
         print(symbol, "SMC block: BUY signal but SMC_DOWN dey, no fight structure")
         signal = None
@@ -348,5 +470,4 @@ for symbol in SYMBOLS:
         else:
             send_telegram(f"{signal} - FOREX SIGNAL\n\nPair: {symbol}\nTimeframe: 15 Minutes\nConfirmation: 4H + 1H + 5M + SMC\nStrength: {score}/10\n📰 News: Clear, no high-impact news near\n\nEntry: {fmt(price)}\nStop Loss: {fmt(sl)}\nTake Profit 1: {fmt(tp1)}\nTake Profit 2: {fmt(tp2)}\n\nRSI: {rsi_value:.1f}\nADX: {adx_value:.1f}\n\n⚠️ No signal is 100% sure. Use proper risk management.")
     if signal:
-        open("last_signal.txt", "w").write(str(time.time()))
         break
