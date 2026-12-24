@@ -309,24 +309,25 @@ for symbol in SYMBOLS:
         risk = sl - price
         tp1 = price - (risk * 1.5)
         tp2 = price - (risk * 2.5)
-    print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN", "5M:", "UP" if trend_5m_up else "DOWN" if trend_5m_down else "FLAT", "SMC_UP:", smc_up, "SMC_DOWN:", smc_down, "BOS_UP:", bos_up, "BOS_DOWN:", bos_down, "FVG_UP:", fvg_up, "FVG_DOWN:", fvg_down)
+    print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN", "5M:", "UP" if trend_5m_up else "DOWN" if trend_5m_down else "FLAT", "SMC_UP:", smc_up, "SMC_DOWN:", smc_down, "BOS_UP:", bos_up, "BOS_DOWN:", bos_down, "FVG_UP:", fvg_up, "FVG_DOWN:", fvg_down, "ATR:", fmt(atr_value), "EMA21:", fmt(ema21), "DIST:", round(abs(price - ema21) / atr_value, 2))
     if signal and "BUY" in signal and smc_down:
         print(symbol, "SMC block: BUY signal but SMC_DOWN dey, no fight structure")
         signal = None
     if signal and "SELL" in signal and smc_up:
         print(symbol, "SMC block: SELL signal but SMC_UP dey, no fight structure")
         signal = None
-    if signal and "BUY" in signal and not ((trend_1h_up and trend_4h_up and trend_5m_up and (smc_up or score >= 8)) or (score >= 8 and adx_value >= 35 and smc_up and trend_5m_up and (trend_4h_up or trend_1h_up))):
+    if signal and "BUY" in signal and not ((trend_1h_up and trend_4h_up and trend_5m_up and (smc_up or score >= 8)) or (score >= 8 and adx_value >= 35 and smc_up and trend_5m_up and (trend_4h_up or trend_1h_up)) or (score >= 7 and adx_value >= 40 and trend_1h_up and trend_4h_up and not trend_5m_down and not smc_down)):
         print(symbol, "Confirmation block: BUY confirmation no complete")
         signal = None
-    if signal and "SELL" in signal and not ((trend_1h_down and trend_4h_down and trend_5m_down and (smc_down or score >= 8)) or (score >= 8 and adx_value >= 35 and smc_down and trend_5m_down and (trend_4h_down or trend_1h_down))):
+    if signal and "SELL" in signal and not ((trend_1h_down and trend_4h_down and trend_5m_down and (smc_down or score >= 8)) or (score >= 8 and adx_value >= 35 and smc_down and trend_5m_down and (trend_4h_down or trend_1h_down)) or (score >= 7 and adx_value >= 40 and trend_1h_down and trend_4h_down and not trend_5m_up and not smc_up)):
         print(symbol, "Confirmation block: SELL confirmation no complete")
         signal = None
     if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 80) or ("SELL" in signal and rsi_value < 20)):
         print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1))
         signal = None
-    if signal and abs(price - ema21) > atr_value * 1.0:
-        print(symbol, "Entry block: price don run far from EMA21, no chase")
+    chase_limit = 1.5 if score >= 9 and adx_value >= 40 else 1.0
+    if signal and abs(price - ema21) > atr_value * chase_limit:
+        print(symbol, "Entry block: price don run far from EMA21, no chase", "DIST:", round(abs(price - ema21) / atr_value, 2), "LIMIT:", chase_limit)
         signal = None
     if signal and "BUY" in signal and price < swing_high < tp1:
         print(symbol, "Entry block: swing high resistance dey before TP1", fmt(swing_high))
