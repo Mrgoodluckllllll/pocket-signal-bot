@@ -325,7 +325,7 @@ for symbol in SYMBOLS:
     if signal and (adx_value < 25 or ("BUY" in signal and rsi_value > 80) or ("SELL" in signal and rsi_value < 20)):
         print(symbol, "Filter block:", signal, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1))
         signal = None
-    chase_limit = 1.5 if score >= 9 and adx_value >= 40 else 1.0
+    chase_limit = 1.5 if score >= 9 and adx_value >= 40 else 1.25 if score >= 8 and adx_value >= 40 else 1.0
     if signal and abs(price - ema21) > atr_value * chase_limit:
         print(symbol, "Entry block: price don run far from EMA21, no chase", "DIST:", round(abs(price - ema21) / atr_value, 2), "LIMIT:", chase_limit)
         signal = None
