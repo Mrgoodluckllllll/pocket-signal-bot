@@ -46,10 +46,32 @@ def tickerall_get(headers, account_id, path):
     req = urllib.request.Request(f"https://api.tickerall.com/v1/accounts/{account_id}/{path}", headers=headers)
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.loads(r.read().decode())
+def diagnostic_log(label, data):
+    try:
+        print(f"DIAGNOSTIC {label} type:", type(data).__name__)
+        if isinstance(data, dict):
+            print(f"DIAGNOSTIC {label} keys:", list(data.keys()))
+            for key, value in data.items():
+                if isinstance(value, list) and value and isinstance(value[0], dict):
+                    print(f"DIAGNOSTIC {label}.{key} first item keys:", list(value[0].keys()))
+                    print(f"DIAGNOSTIC {label}.{key} first item:", value[0])
+        elif isinstance(data, list) and data and isinstance(data[0], dict):
+            print(f"DIAGNOSTIC {label} first item keys:", list(data[0].keys()))
+            print(f"DIAGNOSTIC {label} first item:", data[0])
+    except Exception as e:
+        print("Diagnostic error:", e)
 def manage_breakeven():
     try:
         headers, account_id = tickerall_session()
         positions = tickerall_get(headers, account_id, "positions")
+        print("Manager positions raw:", positions)
+        diagnostic_log("positions", positions)
+        try:
+            account_info = tickerall_get(headers, account_id, "")
+            print("DIAGNOSTIC account raw:", account_info)
+            diagnostic_log("account", account_info)
+        except Exception as e:
+            print("DIAGNOSTIC account error:", e)
         if isinstance(positions, dict):
             positions = positions.get("positions", [])
         print("Manager positions:", positions)
@@ -84,6 +106,7 @@ def session_open(symbol):
 def today_profits(headers, account_id):
     history = tickerall_get(headers, account_id, "history")
     print("History raw:", history)
+    diagnostic_log("history", history)
     trades = history.get("history") or history.get("trades") or history.get("data") or history.get("items") or [] if isinstance(history, dict) else history
     today = (datetime.now(timezone.utc) + timedelta(hours=1)).date().isoformat()
     utc_today = datetime.now(timezone.utc).date().isoformat()
@@ -123,6 +146,7 @@ def cooldown_active():
         if isinstance(positions, dict):
             positions = positions.get("positions", [])
         history = tickerall_get(headers, account_id, "history")
+        diagnostic_log("cooldown_history", history)
         trades = history.get("history") or history.get("trades") or history.get("data") or history.get("items") or [] if isinstance(history, dict) else history
         times = []
         for t in list(positions) + list(trades):
@@ -161,6 +185,7 @@ def place_trade(symbol, signal, sl, tp, score):
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read().decode())
     positions = tickerall_get(headers, account_id, "positions")
+    diagnostic_log("place_trade_positions", positions)
     if isinstance(positions, dict):
         positions = positions.get("positions", [])
     base = symbol.replace("/", "")
@@ -172,6 +197,7 @@ def place_trade(symbol, signal, sl, tp, score):
         return {"skipped": "another_trade_open", "symbol": symbol}
     order = post(f"https://api.tickerall.com/v1/accounts/{account_id}/orders", {"type": "market", "symbol": symbol.replace("/", ""), "side": "BUY" if "BUY" in signal else "SELL", "volume": 0.01, "stopLoss": round(sl, 5), "takeProfit": round(tp, 5), "comment": "PocketSignalBot"})
     print("Trade result:", order)
+    diagnostic_log("trade_result", order)
     return order
 def news_block(symbol):
     try:
