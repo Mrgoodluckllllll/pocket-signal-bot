@@ -238,12 +238,13 @@ def resample(candles, minutes):
             bucket = bucket.replace(hour=(dt.hour // (minutes // 60)) * (minutes // 60))
         key = bucket.isoformat()
         if key not in groups:
-            groups[key] = {"datetime": key, "open": c["open"], "high": float(c["high"]), "low": float(c["low"]), "close": c["close"]}
+            groups[key] = {"datetime": key, "open": c["open"], "high": float(c["high"]), "low": float(c["low"]), "close": c["close"], "volume": float(c.get("volume") or 0)}
             order.append(key)
         else:
             groups[key]["high"] = max(groups[key]["high"], float(c["high"]))
             groups[key]["low"] = min(groups[key]["low"], float(c["low"]))
             groups[key]["close"] = c["close"]
+            groups[key]["volume"] += float(c.get("volume") or 0)
     return [groups[k] for k in order]
 def ema(prices, period):
     k = 2 / (period + 1)
@@ -355,8 +356,18 @@ def vwap(candles, period=50):
         except Exception:
             pass
     use = today_candles if len(today_candles) >= 10 else candles[-period:]
-    total = sum((float(c["high"]) + float(c["low"]) + float(c["close"])) / 3 for c in use)
-    return total / len(use)
+    total_pv = 0
+    total_volume = 0
+    for c in use:
+        typical = (float(c["high"]) + float(c["low"]) + float(c["close"])) / 3
+        volume = float(c.get("volume") or 0)
+        total_pv += typical * volume
+        total_volume += volume
+    print("VWAP candles:", len(use), "Total volume:", total_volume)
+    if total_volume > 0:
+        return total_pv / total_volume
+    print("VWAP warning: TwelveData volume na 0, using average fallback")
+    return sum((float(c["high"]) + float(c["low"]) + float(c["close"])) / 3 for c in use) / len(use)
 def fvg_direction(candles, lookback=20):
     fvg_up = False
     fvg_down = False
@@ -457,7 +468,7 @@ for symbol in SYMBOLS:
         risk = sl - price
         tp1 = price - (risk * 1.5)
         tp2 = price - (risk * 2.5)
-    print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "MACD_HIST:", round(macd_hist,5), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN", "5M:", "UP" if trend_5m_up else "DOWN" if trend_5m_down else "FLAT", "SMC_UP:", smc_up, "SMC_DOWN:", smc_down, "BOS_UP:", bos_up, "BOS_DOWN:", bos_down, "FVG_UP:", fvg_up, "FVG_DOWN:", fvg_down, "ATR:", fmt(atr_value), "EMA21:", fmt(ema21), "DIST:", round(abs(price - ema21) / atr_value, 2))
+    print(symbol, fmt(price), "BUY:", buy_score, "SELL:", sell_score, "ADX:", round(adx_value,1), "RSI:", round(rsi_value,1), "MACD_HIST:", round(macd_hist,5), "4H:", "UP" if trend_4h_up else "DOWN", "1H:", "UP" if trend_1h_up else "DOWN", "5M:", "UP" if trend_5m_up else "DOWN" if trend_5m_down else "FLAT", "SMC_UP:", smc_up, "SMC_DOWN:", smc_down, "BOS_UP:", bos_up, "BOS_DOWN:", bos_down, "FVG_UP:", fvg_up, "FVG_DOWN:", fvg_down, "ATR:", fmt(atr_value), "EMA21:", fmt(ema21), "DIST:", round(abs(price - ema21) / atr_value, 2), "VWAP:", fmt(vwap_value))
     if signal and "BUY" in signal and smc_down:
         print(symbol, "SMC block: BUY signal but SMC_DOWN dey, no fight structure")
         signal = None
